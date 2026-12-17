@@ -122,7 +122,9 @@ object Coc7Rules : Ruleset() {
         out += DerivedValue("mov", "移动力 MOV", mov - agePenalty, "由 DEX/STR/SIZ 比较得出基础 $mov，年龄扣减 $agePenalty")
         out += DerivedValue("dodge_base", "闪避初始值", a(card, "dex") / 2, "DEX/2 向下取整")
         out += DerivedValue("own_language", "母语", a(card, "edu"), "= EDU")
-        out += DerivedValue("occupation_points", "职业技能点", a(card, "edu") * 4, "EDU×4（部分职业另有公式）")
+        val occPoints = Occupations.points(card.meta.occupation, card.attributes)
+        val occFormula = Occupations.preset(card.meta.occupation)?.formula ?: "EDU*4"
+        out += DerivedValue("occupation_points", "职业技能点", occPoints, "$occFormula（职业：${card.meta.occupation.ifBlank { "未选择" }}）")
         out += DerivedValue("interest_points", "兴趣技能点", a(card, "int") * 2, "INT×2")
         keys.forEach { k ->
             val v = a(card, k)

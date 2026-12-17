@@ -106,6 +106,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 repo.saveLog(RollLogEntry(expression = expr, diceDetail = if (hidden) "" else r.detail,
                     total = if (hidden) 0 else r.total, hidden = hidden, revealed = !hidden,
+                    secret = hidden,
                     archiveId = archiveId, sessionId = archives.value.firstOrNull { it.id == archiveId }?.sessionId))
             }
             notify(if (hidden) "暗骰已记录（结果打码）" else "已投掷")
@@ -116,6 +117,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             logs.value.firstOrNull { it.id == id }?.let { repo.saveLog(it.copy(hidden = false, revealed = true)) }
             notify("已揭示暗骰结果")
+        }
+    }
+
+    /** 揭示后重新打码，可与揭示反复切换；secret 不变，仍归暗骰页 */
+    fun hideLog(id: String) {
+        viewModelScope.launch {
+            logs.value.firstOrNull { it.id == id }?.let { repo.saveLog(it.copy(hidden = true)) }
+            notify("已恢复隐藏")
         }
     }
 
@@ -150,7 +159,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 diceDetail = if (hidden) "" else r.detail, total = if (hidden) 0 else final,
                 fieldKey = desc.fieldKey, fieldLabel = desc.fieldLabel,
                 difficulty = diff.label, advantage = advantage, grade = outcome.grade,
-                hidden = hidden, revealed = !hidden, archiveId = archiveId,
+                hidden = hidden, revealed = !hidden, secret = hidden, archiveId = archiveId,
                 sessionId = archives.value.firstOrNull { it.id == archiveId }?.sessionId
             ))
         }
@@ -214,6 +223,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveCard(card: CharacterCard) {
         viewModelScope.launch { repo.saveCard(card.copy(updatedAt = System.currentTimeMillis(), baseRevision = card.baseRevision + 1)); notify("已保存") }
     }
+
+    /** 编辑态退出页面自动落库，避免打字间反复写库刷版本 */
+    fun autoSaveCard(card: CharacterCard) {
+        viewModelScope.launch { repo.saveCard(card.copy(updatedAt = System.currentTimeMillis(), baseRevision = card.baseRevision + 1)) }
+    }
+    fun autoSaveMonster(m: MonsterCard) { viewModelScope.launch { repo.saveMonster(m) } }
 
     fun deleteCard(card: CharacterCard) {
         viewModelScope.launch { repo.deleteCard(card.uuid); notify("已删除 ${card.displayName()}") }

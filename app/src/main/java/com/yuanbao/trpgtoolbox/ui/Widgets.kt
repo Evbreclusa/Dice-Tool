@@ -43,15 +43,15 @@ fun SectionTitle(text: String) {
 
 /** 统一卡片：面板底色 + 铜金描边 + 浅色文字兜底 */
 @Composable
-fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(modifier: Modifier = Modifier, dark: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
-            containerColor = Palette.PanelBg.copy(alpha = 0.90f),
+            containerColor = if (dark) Color(0xFF080F18).copy(alpha = 0.96f) else Palette.PanelBg.copy(alpha = 0.90f),
             contentColor = Palette.Parchment
         ),
-        border = BorderStroke(1.dp, Palette.Brass.copy(alpha = 0.35f))
+        border = BorderStroke(if (dark) 2.dp else 1.dp, Palette.Brass.copy(alpha = if (dark) 0.7f else 0.35f))
     ) {
         CompositionLocalProvider(LocalContentColor provides Palette.Parchment) {
             Column(Modifier.padding(10.dp), content = content)
@@ -115,6 +115,7 @@ fun AppDialog(onDismiss: () -> Unit, title: String, content: @Composable ColumnS
 }
 
 /** 统一输入框：所有文字色显式给定，深色背景下不出现黑字 */
+/** 矮框：约比文字厚一些（34dp），标签移到框外，行间留 4dp 不挤 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FieldBox(
@@ -125,35 +126,43 @@ fun FieldBox(
     singleLine: Boolean = true,
     numeric: Boolean = false,
     maxLines: Int = 1,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    placeholder: String = ""
 ) {
-    val labelContent: @Composable (() -> Unit)? = if (label != null) {
-        { Text(label, color = Palette.Muted, style = MaterialTheme.typography.bodySmall) }
-    } else null
-    OutlinedTextField(
-        value = value,
-        onValueChange = { s -> if (!numeric || s.isEmpty() || s.all { it.isDigit() || it == '-' }) onValue(s) },
-        modifier = modifier,
-        enabled = enabled,
-        label = labelContent,
-        singleLine = singleLine,
-        maxLines = maxLines,
-        shape = RoundedCornerShape(6.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Palette.Parchment,
-            unfocusedTextColor = Palette.Parchment,
-            disabledTextColor = Palette.Muted,
-            focusedLabelColor = Palette.Brass,
-            unfocusedLabelColor = Palette.Muted,
-            focusedBorderColor = Palette.Brass,
-            unfocusedBorderColor = Palette.BrassDim,
-            disabledBorderColor = Palette.BrassDim,
-            cursorColor = Palette.Brass,
-            focusedContainerColor = Color.Transparent,
-            unfocusedContainerColor = Color.Transparent
-        ),
-        textStyle = MaterialTheme.typography.bodyMedium
-    )
+    val placeholderContent: @Composable (() -> Unit)? = if (placeholder.isEmpty()) null else {
+        { Text(placeholder, style = MaterialTheme.typography.bodySmall, color = Palette.Muted) }
+    }
+    val field: @Composable (Modifier) -> Unit = { m ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = { s -> if (!numeric || s.isEmpty() || s.all { it.isDigit() || it == '-' }) onValue(s) },
+            modifier = m.heightIn(min = 34.dp),
+            enabled = enabled,
+            placeholder = placeholderContent,
+            singleLine = singleLine,
+            maxLines = maxLines,
+            shape = RoundedCornerShape(6.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Palette.Parchment,
+                unfocusedTextColor = Palette.Parchment,
+                disabledTextColor = Palette.Muted,
+                focusedBorderColor = Palette.Brass,
+                unfocusedBorderColor = Palette.BrassDim,
+                disabledBorderColor = Palette.BrassDim,
+                cursorColor = Palette.Brass,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent
+            ),
+            textStyle = MaterialTheme.typography.bodySmall
+        )
+    }
+    if (label != null) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+            field(Modifier.fillMaxWidth())
+        }
+    } else field(modifier)
 }
 
 @Composable
@@ -171,6 +180,13 @@ data class Col(val header: String, val width: Dp)
  * 表头与所有数据行共享同一 scrollState，滑动不错位；首列冻结。
  * 外部整页纵向滚动，横滑嵌套在内，不同方向不冲突。
  */
+/** 列间/边界的铜金细竖线；strong=true 用于冻结区与横滑区之间的高对比分割 */
+@Composable
+private fun DividerV(strong: Boolean = false) {
+    Box(Modifier.width(if (strong) 2.dp else 1.dp).height(34.dp)
+        .background(if (strong) Palette.Brass.copy(alpha = 0.85f) else Palette.Brass.copy(alpha = 0.28f)))
+}
+
 @Composable
 fun WideTable(
     columns: List<Col>,
@@ -178,41 +194,55 @@ fun WideTable(
     modifier: Modifier = Modifier,
     scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
     frozen: Boolean = true,
+    frozenCount: Int = if (frozen) 1 else 0,
     highlightRow: (Int) -> Boolean = { false },
     cell: @Composable RowScope.(col: Int, row: Int) -> Unit
 ) {
-    val first = if (frozen) 1 else 0
-    Column(modifier.fillMaxWidth()) {
-        Text("← 左右滑动查看更多列 →", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
-        // 表头
-        Row(Modifier.fillMaxWidth().background(Palette.Brass.copy(alpha = 0.10f)),
+    val first = frozenCount.coerceIn(0, columns.size)
+    // 冻结列收窄，把宽度让给右侧横滑区
+    val frozenWidths = columns.take(first).map { (it.width.value * 0.72f).dp }
+    Column(modifier.fillMaxWidth()
+        .border(1.dp, Palette.Brass.copy(alpha = 0.35f), RoundedCornerShape(4.dp))) {
+        Text("← 左右滑动查看更多列 →", Modifier.padding(start = 6.dp, top = 3.dp),
+            style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+        // 表头：灰底 + 上下分割线 + 冻结区高对比竖线
+        HorizontalDivider(color = Palette.Brass.copy(alpha = 0.45f))
+        Row(Modifier.fillMaxWidth().background(Palette.Brass.copy(alpha = 0.12f)),
             verticalAlignment = Alignment.CenterVertically) {
-            if (frozen) Box(Modifier.width(columns[0].width).padding(vertical = 4.dp)) {
-                Text(columns[0].header, style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Bold, color = Palette.Brass)
+            columns.take(first).forEachIndexed { i, c ->
+                Box(Modifier.width(frozenWidths[i]).padding(start = 6.dp, vertical = 4.dp)) {
+                    Text(c.header, style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold, color = Palette.Brass)
+                }
+                DividerV(strong = i == first - 1)
             }
             Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-                columns.drop(first).forEachIndexed { i, c ->
-                    Box(Modifier.width(c.width).padding(vertical = 4.dp)) {
+                columns.drop(first).forEach { c ->
+                    Box(Modifier.width(c.width).padding(start = 5.dp, vertical = 4.dp)) {
                         Text(c.header, style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold, color = Palette.Brass)
                     }
+                    DividerV()
                 }
             }
         }
-        HorizontalDivider(color = Palette.Brass.copy(alpha = 0.35f))
+        HorizontalDivider(color = Palette.Brass.copy(alpha = 0.55f))
         for (r in 0 until count) {
             Row(Modifier.fillMaxWidth().background(
                 if (highlightRow(r)) Palette.Brass.copy(alpha = 0.16f) else Color.Transparent),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (frozen) Box(Modifier.width(columns[0].width)) { Row { cell(0, r) } }
+                columns.take(first).forEachIndexed { i, c ->
+                    Box(Modifier.width(frozenWidths[i])) { Row { cell(i, r) } }
+                    DividerV(strong = i == first - 1)
+                }
                 Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
                     columns.drop(first).forEachIndexed { i, c ->
                         Box(Modifier.width(c.width)) { Row { cell(i + first, r) } }
+                        DividerV()
                     }
                 }
             }
-            HorizontalDivider(color = Palette.Brass.copy(alpha = 0.10f))
+            HorizontalDivider(color = Palette.Brass.copy(alpha = 0.22f))
         }
     }
 }
@@ -266,6 +296,14 @@ fun ChipFlow(content: @Composable () -> Unit) {
     )
 }
 
+/** 分类 chips 单行横滑，不堆多行；选中态用铜金高亮 */
+@Composable
+fun ChipScrollRow(content: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically) { content() }
+}
+
 // ---------------- 头像 ----------------
 
 /** 圆形头像：从本机 base64 解码；无图时显示铜金占位字 */
@@ -287,22 +325,23 @@ fun Avatar(data: String, size: Dp = 40.dp, label: String = "", onClick: (() -> U
     }
 }
 
-/** 参考页位置：基础信息区旁的方形肖像框（约 110dp），点击可更换/移除 */
+/** 参考页位置：基础信息卡片上方的独立大肖像方框，点击可更换/移除 */
 @Composable
 fun PortraitBox(data: String, name: String, onChange: () -> Unit, onRemove: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         val bmp = remember(data) {
             if (data.isBlank()) null else try {
                 val bytes = Base64.decode(data, Base64.DEFAULT)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             } catch (e: Exception) { null }
         }
-        Box(Modifier.size(110.dp).clip(RoundedCornerShape(6.dp))
+        Box(Modifier.fillMaxWidth().height(250.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(Palette.Ink.copy(alpha = 0.6f))
-            .border(1.dp, Palette.Brass, RoundedCornerShape(6.dp))
+            .border(1.dp, Palette.BrassDim, RoundedCornerShape(8.dp))
             .clickable { onChange() }, contentAlignment = Alignment.Center) {
             if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Text("肖像\n点击设置", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            else Text("点击上传头像", color = Palette.Muted, style = MaterialTheme.typography.bodyMedium)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = onChange,
@@ -364,6 +403,8 @@ fun LogRow(l: com.yuanbao.trpgtoolbox.core.RollLogEntry, vm: AppViewModel, showA
         if (showActions) {
             if (l.hidden) TextButton(onClick = { vm.revealLog(l.id) },
                 colors = ButtonDefaults.textButtonColors(contentColor = Palette.Brass)) { Text("揭示") }
+            else if (l.secret || l.revealed) TextButton(onClick = { vm.hideLog(l.id) },
+                colors = ButtonDefaults.textButtonColors(contentColor = Palette.BrassDim)) { Text("隐藏") }
             TextButton(onClick = { vm.deleteLog(l.id) },
                 colors = ButtonDefaults.textButtonColors(contentColor = Palette.Error)) { Text("删除") }
         }

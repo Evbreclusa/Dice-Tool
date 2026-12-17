@@ -272,14 +272,16 @@ private fun OperationDesk(vm: AppViewModel, a: KpArchive, avatarMap: Map<String,
             }
         }
 
-        // 4 判定卡片
-        SectionTitle("判定卡片")
-        Panel {
+        // 4 判定卡片（选暗骰时整卡变「暗头卡片」）
+        val hidden = judgePage == "暗骰页"
+        SectionTitle(if (hidden) "暗头卡片 · 暗骰" else "判定卡片 · 判定页")
+        Panel(dark = hidden) {
+            if (hidden) Text("【暗】本卡投掷与鉴定日志均属暗骰，结果默认打码；揭示后可再隐藏。",
+                style = MaterialTheme.typography.bodySmall, color = Palette.Brass)
             ChipFlow {
                 PickChip("判定页", judgePage == "判定页") { judgePage = "判定页" }
                 PickChip("暗骰页", judgePage == "暗骰页") { judgePage = "暗骰页" }
             }
-            val hidden = judgePage == "暗骰页"
             selectedCheck?.let { (uuid, name, desc) ->
                 Panel {
                     Text("当前判定项：$name · ${desc.fieldLabel}（${desc.baseValue}）",
@@ -319,8 +321,10 @@ private fun OperationDesk(vm: AppViewModel, a: KpArchive, avatarMap: Map<String,
                     fontWeight = FontWeight.Bold, color = Palette.Brass)
                 Text(o.detail, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
             }
-            Text("鉴定日志（本存档）", style = MaterialTheme.typography.bodySmall, color = Palette.Brass)
-            val mine = logs.filter { it.archiveId == a.id }.take(40)
+            Text(if (hidden) "鉴定日志 · 暗头卡片（本存档）" else "鉴定日志 · 判定页（本存档）",
+                style = MaterialTheme.typography.bodySmall, color = Palette.Brass)
+            val mine = logs.filter { it.archiveId == a.id &&
+                    (if (hidden) (it.secret || it.hidden) else !(it.secret || it.hidden)) }.take(40)
             if (mine.isEmpty()) Text("暂无记录", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
             mine.forEach { l -> LogRow(l, vm); HorizontalDivider(color = Palette.Brass.copy(alpha = 0.10f)) }
         }
@@ -460,6 +464,17 @@ private fun EnemyReadCard(vm: AppViewModel, a: KpArchive, e: EnemyInstance,
     var damage by remember(e.uuid) { mutableStateOf(e.damage) }
     var armor by remember(e.uuid) { mutableStateOf(e.armor) }
     var status by remember(e.uuid) { mutableStateOf(e.status.toMutableList()) }
+    val save: () -> Unit = {
+        if (!e.archived) {
+            val v = hp.toIntOrNull() ?: e.hp()
+            vm.updateEnemy(e.copy(name = name, damage = damage, armor = armor,
+                current = (e.current + ("hp" to v)).toMutableMap() as MutableMap<String, Int>,
+                status = status, dead = status.contains("死亡")))
+            vm.setCombatantValue(e.uuid, "hp", v)
+        }
+    }
+    val saveRef = rememberUpdatedState(save)
+    DisposableEffect(e.uuid) { onDispose { saveRef.value() } }
     AppDialog(onDismiss = onDismiss, title = "敌人可读卡 · ${e.name}") {
         if (e.archived) Text("已归档只读", fontWeight = FontWeight.Bold, color = Palette.Error)
         Text("改动只作用于该实例，不影响敌人模板卡。", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
@@ -488,15 +503,8 @@ private fun EnemyReadCard(vm: AppViewModel, a: KpArchive, e: EnemyInstance,
             }
         } }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(onClick = {
-                if (e.archived) return@Button
-                val v = hp.toIntOrNull() ?: e.hp()
-                vm.updateEnemy(e.copy(name = name, damage = damage, armor = armor,
-                    current = (e.current + ("hp" to v)).toMutableMap() as MutableMap<String, Int>,
-                    status = status, dead = status.contains("死亡")))
-                vm.setCombatantValue(e.uuid, "hp", v)
-                onDismiss()
-            }, colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) { Text("保存实例") }
+            Button(onClick = { save(); onDismiss() },
+                colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) { Text("保存实例") }
             TextButton(onClick = { vm.destroyEnemy(e.uuid); onDismiss() },
                 colors = ButtonDefaults.textButtonColors(contentColor = Palette.Error)) { Text("销毁敌人") }
         }

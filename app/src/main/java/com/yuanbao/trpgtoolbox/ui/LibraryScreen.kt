@@ -238,18 +238,24 @@ private fun EnemyTemplateEdit(vm: AppViewModel, m: MonsterCard, avatarMap: Map<S
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.setAvatar(it, m.uuid, "monster") }
     }
+    fun build(): MonsterCard {
+        val v = hp.toIntOrNull() ?: 10
+        return m.copy(name = name, damage = damage, armor = armor, notes = notes,
+            checkItems = checkItems, weapons = weapons,
+            current = mutableMapOf("hp" to v), attributes = mutableMapOf("hp" to v))
+    }
+    val buildRef = rememberUpdatedState(build())
+    DisposableEffect(m.uuid) { onDispose { vm.autoSaveMonster(buildRef.value) } }
     Panel {
         Text("编辑敌人模板（就地填写）", fontWeight = FontWeight.Bold, color = Palette.Brass)
-        Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                FieldBox(name, { name = it }, Modifier.fillMaxWidth(), label = "名称")
-                FieldBox(hp, { hp = it }, Modifier.width(120.dp), label = "HP", numeric = true)
-                FieldBox(damage, { damage = it }, Modifier.fillMaxWidth(), label = "伤害")
-                FieldBox(armor, { armor = it }, Modifier.fillMaxWidth(), label = "护甲")
-            }
-            PortraitBox(avatarMap[m.uuid] ?: "", name,
-                onChange = { pick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                onRemove = { vm.removeAvatar(m.uuid, "monster") })
+        PortraitBox(avatarMap[m.uuid] ?: "", name,
+            onChange = { pick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onRemove = { vm.removeAvatar(m.uuid, "monster") })
+        Column {
+            FieldBox(name, { name = it }, Modifier.fillMaxWidth(), label = "名称")
+            FieldBox(hp, { hp = it }, Modifier.width(120.dp), label = "HP", numeric = true)
+            FieldBox(damage, { damage = it }, Modifier.fillMaxWidth(), label = "伤害")
+            FieldBox(armor, { armor = it }, Modifier.fillMaxWidth(), label = "护甲")
         }
         FieldBox(notes, { notes = it }, Modifier.fillMaxWidth(), label = "备注 / 状态",
             singleLine = false, maxLines = 4)
@@ -298,13 +304,8 @@ private fun EnemyTemplateEdit(vm: AppViewModel, m: MonsterCard, avatarMap: Map<S
 
         InlineModuleLinks(modules) { mod -> vm.linkMonsterToModule(m.uuid, mod.uuid) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(onClick = {
-                val v = hp.toIntOrNull() ?: 10
-                vm.saveMonster(m.copy(name = name, damage = damage, armor = armor, notes = notes,
-                    checkItems = checkItems, weapons = weapons,
-                    current = mutableMapOf("hp" to v), attributes = mutableMapOf("hp" to v)))
-                onClose()
-            }, colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink),
+            Button(onClick = { vm.saveMonster(build()); onClose() },
+                colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink),
                 modifier = Modifier.weight(1f)) { Text("保存") }
             OutlinedButton(onClick = onClose,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Palette.Parchment)) { Text("收起") }

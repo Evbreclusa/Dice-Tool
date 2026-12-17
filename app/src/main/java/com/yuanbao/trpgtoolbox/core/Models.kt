@@ -253,6 +253,8 @@ data class RollLogEntry(
     val grade: String = "",
     val hidden: Boolean = false,
     val revealed: Boolean = false,
+    /** 由暗头卡片产生；揭示后仍归暗骰页，日志按此分流 */
+    val secret: Boolean = false,
     val sessionId: String? = null,
     val archiveId: String? = null
 )

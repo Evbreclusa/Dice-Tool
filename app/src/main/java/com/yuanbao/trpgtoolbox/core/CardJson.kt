@@ -389,7 +389,7 @@ object CardJson {
         put("field_key", l.fieldKey); put("field_label", l.fieldLabel)
         put("difficulty", l.difficulty); put("advantage", l.advantage)
         put("grade", l.grade); put("hidden", l.hidden); put("revealed", l.revealed)
-        put("session_id", l.sessionId ?: ""); put("archive_id", l.archiveId ?: "")
+        put("secret", l.secret); put("session_id", l.sessionId ?: ""); put("archive_id", l.archiveId ?: "")
     }
 
     private fun jsonToLog(o: JSONObject) = RollLogEntry(
@@ -398,7 +398,7 @@ object CardJson {
         o.optString("expression"), o.optString("dice_detail"), o.optInt("total"),
         o.optString("field_key"), o.optString("field_label"), o.optString("difficulty"),
         o.optInt("advantage"), o.optString("grade"), o.optBoolean("hidden"),
-        o.optBoolean("revealed"), o.optString("session_id").ifBlank { null },
+        o.optBoolean("revealed"), o.optBoolean("secret"), o.optString("session_id").ifBlank { null },
         o.optString("archive_id").ifBlank { null }
     )
 
