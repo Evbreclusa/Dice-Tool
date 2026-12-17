@@ -2,6 +2,7 @@ package com.yuanbao.trpgtoolbox.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yuanbao.trpgtoolbox.AppViewModel
@@ -36,69 +38,77 @@ fun KpScreen(vm: AppViewModel) {
         uri?.let { vm.writeUri(it, exportText) }
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
         SectionTitle("KP 桌面台 · 单机线下")
-        Text("无联网、无账号、无暗骰骰主体系；战斗裁决由 KP 口头进行，App 只给数据、骰子与状态流水。",
-            style = MaterialTheme.typography.bodySmall)
+        Text("无联网、无账号；战斗裁决由 KP 口头进行，App 只给数据、骰子与状态流水。",
+            style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
 
         if (!kp.active) {
+            SectionTitle("开启本团")
             Panel {
-                Text("选择本团模组（可选）", fontWeight = FontWeight.Bold)
                 var pick by remember { mutableStateOf<String?>(null) }
-                var exp by remember { mutableStateOf(false) }
-                TextButton(onClick = { exp = true }) { Text(pick?.let { u -> modules.firstOrNull { it.uuid == u }?.title } ?: "不关联模组") }
-                DropdownMenu(expanded = exp, onDismissRequest = { exp = false }) {
-                    modules.forEach { m -> DropdownMenuItem(text = { Text(m.title) }, onClick = { pick = m.uuid; exp = false }) }
+                Text("选择本团模组（可选）", fontWeight = FontWeight.Bold, color = Palette.Brass)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    modules.take(8).forEach { m -> PickChip(m.title, pick == m.uuid) { pick = m.uuid } }
                 }
-                Button(onClick = { vm.startKp(pick) }) { Text("开启 KP 桌面台") }
+                Button(onClick = { vm.startKp(pick) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) {
+                    Text("开启 KP 桌面台")
+                }
             }
         } else {
+            SectionTitle("本团信息")
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("本团：${kp.moduleTitle.ifBlank { "自由团" }}", fontWeight = FontWeight.Bold)
-                        Text("session ${kp.sessionId.take(8)} · ${CardMerge.fmt(kp.startedAt)} 开始", style = MaterialTheme.typography.bodySmall)
+                        Text(kp.moduleTitle.ifBlank { "自由团" }, fontWeight = FontWeight.Bold, color = Palette.Brass)
+                        Text("session ${kp.sessionId.take(8)} · ${CardMerge.fmt(kp.startedAt)} 开始",
+                            style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
                     }
-                    Button(onClick = { showStop = true }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                    Button(onClick = { showStop = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Error, contentColor = Palette.Ink)) {
                         Text("停止跑团")
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    var cExp by remember { mutableStateOf(false) }
-                    var mExp by remember { mutableStateOf(false) }
-                    TextButton(onClick = { cExp = true }) { Text("＋ 玩家卡") }
-                    DropdownMenu(expanded = cExp, onDismissRequest = { cExp = false }) {
-                        cards.forEach { c -> DropdownMenuItem(text = { Text(c.displayName()) },
-                            onClick = { vm.addCombatant(c); cExp = false }) }
-                    }
-                    TextButton(onClick = { mExp = true }) { Text("＋ 怪物卡") }
-                    DropdownMenu(expanded = mExp, onDismissRequest = { mExp = false }) {
-                        monsters.forEach { m -> DropdownMenuItem(text = { Text(m.name) },
-                            onClick = { vm.addMonsterCombatant(m); mExp = false }) }
                     }
                 }
             }
 
+            SectionTitle("选入角色 / 怪物")
             Panel {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { vm.rollInitiative() }) { Text("掷先攻并排序") }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { vm.nextTurn() }) { Text("下一回合") }
+                Text("＋ 玩家卡", style = MaterialTheme.typography.bodySmall, color = Palette.Brass)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    cards.take(8).forEach { c -> PickChip(c.displayName(), kp.combatants.any { it.uuid == c.uuid }) { vm.addCombatant(c) } }
                 }
-                if (kp.combatants.isNotEmpty()) Text("当前回合：${kp.combatants.getOrNull(kp.turn)?.name ?: "—"}", fontWeight = FontWeight.Bold)
+                Text("＋ 怪物卡", style = MaterialTheme.typography.bodySmall, color = Palette.Brass)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    monsters.take(8).forEach { m -> PickChip(m.name, kp.combatants.any { it.uuid == m.uuid }) { vm.addMonsterCombatant(m) } }
+                }
+            }
+
+            SectionTitle("战斗表")
+            Panel {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { vm.rollInitiative() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) { Text("掷先攻并排序") }
+                    OutlinedButton(onClick = { vm.nextTurn() },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Palette.Parchment)) { Text("下一回合") }
+                }
+                Row { HeaderCell("角色 / 怪物", 2f); HeaderCell("HP", 1f); HeaderCell("先攻", 0.8f)
+                    HeaderCell("选中", 0.8f); HeaderCell("", 0.8f) }
+                HorizontalDivider(color = Palette.Brass.copy(alpha = 0.35f))
+                if (kp.combatants.isEmpty()) Text("尚未选入角色", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
                 kp.combatants.forEachIndexed { i, c ->
                     val isTurn = i == kp.turn
-                    Card(Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        colors = CardDefaults.cardColors(containerColor = if (isTurn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
-                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${if (isTurn) "▶ " else ""}${c.name}${if (c.isMonster) "（怪物）" else ""}", fontWeight = FontWeight.Bold)
-                                Text("HP ${c.hp}/${c.maxHp} · 先攻 ${c.initiative}", style = MaterialTheme.typography.bodySmall)
-                            }
-                            TextButton(onClick = { selected = c.uuid }) { Text("选中") }
-                            TextButton(onClick = { vm.removeCombatant(c.uuid) }) { Text("移出") }
-                        }
+                    Row(Modifier.fillMaxWidth().background(
+                        if (isTurn) Palette.Brass.copy(alpha = 0.20f) else Color.Transparent
+                    ), verticalAlignment = Alignment.CenterVertically) {
+                        Cell("${if (isTurn) "▶ " else ""}${c.name}${if (c.isMonster) "（怪物）" else ""}", 2f,
+                            bold = isTurn, color = if (isTurn) Palette.Brass else Palette.Parchment)
+                        Cell("${c.hp}/${c.maxHp}", 1f)
+                        Cell("${c.initiative}", 0.8f, color = Palette.Muted)
+                        TextButton(onClick = { selected = c.uuid },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Palette.Brass)) { Text("选中") }
+                        TextButton(onClick = { vm.removeCombatant(c.uuid) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Palette.Muted)) { Text("移出") }
                     }
                 }
             }
@@ -108,77 +118,108 @@ fun KpScreen(vm: AppViewModel) {
                 if (c != null) {
                     val rid = c.card?.ruleset ?: c.monster?.ruleset ?: RulesetId.COC7
                     val fields = StateEngine.stateFields(rid)
+                    SectionTitle("状态增减 · ${c.name}")
                     Panel {
-                        Text("状态增减 · ${c.name}", fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            fields.forEach { f -> FilterChip(selected = field == f, onClick = { field = f },
-                                label = { Text(StateEngine.fieldLabel(f)) }) }
+                            fields.forEach { f -> PickChip(StateEngine.fieldLabel(f), field == f) { field = f } }
                             if (field !in fields) field = "hp"
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FilterChip(selected = kind == StateChangeKind.FIXED, onClick = { kind = StateChangeKind.FIXED }, label = { Text("固定值") })
-                            FilterChip(selected = kind == StateChangeKind.DICE, onClick = { kind = StateChangeKind.DICE }, label = { Text("骰式") })
+                            PickChip("固定值", kind == StateChangeKind.FIXED) { kind = StateChangeKind.FIXED }
+                            PickChip("骰式", kind == StateChangeKind.DICE) { kind = StateChangeKind.DICE }
                         }
-                        OutlinedTextField(value = amount, onValueChange = { amount = it },
-                            label = { Text(if (kind == StateChangeKind.DICE) "骰式，如 1d6 / 2d6+1" else "增减量（HP 填正数表示扣除）") }, singleLine = true)
-                        OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("备注（成功/失败事件）") }, singleLine = true)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FieldBox(amount, { amount = it }, Modifier.weight(1f),
+                                label = if (kind == StateChangeKind.DICE) "骰式，如 1d6 / 2d6+1" else "增减量（HP 填正数表示扣除）",
+                                numeric = kind == StateChangeKind.FIXED)
+                            FieldBox(note, { note = it }, Modifier.weight(1f), label = "备注（成功/失败事件）")
+                        }
                         Text("规则联动（护甲减伤、抗性、死亡豁免等）用状态标记与备注兜底，首期不自动结算。",
-                            style = MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                vm.applyChange(uuid, field, kind, amount.toIntOrNull() ?: 0, amount, note)
-                            }) { Text("应用增减") }
-                            OutlinedButton(onClick = { vm.undoChange() }) { Text("撤销上一步") }
+                            style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = { vm.applyChange(uuid, field, kind, amount.toIntOrNull() ?: 0, amount, note) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) { Text("应用增减") }
+                            OutlinedButton(onClick = { vm.undoChange() },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Palette.Parchment)) { Text("撤销上一步") }
                         }
-                        Text("本团流水 ${kp.changes.size} 条", style = MaterialTheme.typography.bodySmall)
+                        Text("本团流水", style = MaterialTheme.typography.bodySmall, color = Palette.Brass)
+                        Row { HeaderCell("对象 / 字段", 2f); HeaderCell("变化", 1f); HeaderCell("备注", 2f) }
+                        kp.changes.takeLast(8).reversed().forEach { ch ->
+                            Row {
+                                Cell("${kp.combatants.firstOrNull { it.uuid == ch.targetUuid }?.name ?: ch.targetUuid.take(6)} · ${StateEngine.fieldLabel(ch.field)}", 2f)
+                                Cell("${ch.amount}（${ch.kind.name}）", 1f, color = Palette.Brass)
+                                Cell(ch.note, 2f, color = Palette.Muted)
+                            }
+                        }
+                        if (kp.changes.isEmpty()) Text("暂无变化", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
                     }
                 }
             }
 
+            SectionTitle("KP 暗骰")
             Panel {
-                Text("KP 暗骰", fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = darkDice, onValueChange = { darkDice = it }, modifier = Modifier.weight(1f), singleLine = true)
-                    Button(onClick = { vm.rollHidden(darkDice) }) { Text("暗骰") }
+                    FieldBox(darkDice, { darkDice = it }, Modifier.weight(1f), label = "暗骰骰式")
+                    Button(onClick = { vm.rollHidden(darkDice) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) { Text("暗骰") }
                 }
-                logs.filter { it.hidden }.take(5).forEach { l ->
+                val hidden = logs.filter { it.hidden }.take(5)
+                if (hidden.isEmpty()) Text("暂无暗骰", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+                hidden.forEach { l ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${CardMerge.fmt(l.at)} 暗骰 · 已打码", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { vm.revealLog(l.id) }) { Text("揭示") }
+                        Cell("${CardMerge.fmt(l.at)} 暗骰 · 已打码", 3f, color = Palette.Muted)
+                        TextButton(onClick = { vm.revealLog(l.id) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Palette.Brass)) { Text("揭示") }
                     }
                 }
             }
         }
 
         ready?.let { text ->
+            SectionTitle("本团结算")
             Panel {
-                Text("本团结算已完成（已落本地库）", fontWeight = FontWeight.Bold)
-                Text("导出文件含本团全部角色卡 + outcome，玩家导入时若 uuid 一致会询问覆盖，覆盖前自动备份进时间线。",
-                    style = MaterialTheme.typography.bodySmall)
-                Button(onClick = { exportText = text; exportLauncher.launch("跑团结算_${CardMerge.fmt(System.currentTimeMillis()).replace(":", "")}.json"); vm.consumeExport() }) {
+                Text("已落本地库。导出文件含本团全部角色卡 + outcome，玩家导入时 uuid 一致会询问覆盖，覆盖前自动备份进时间线。",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+                Button(onClick = {
+                    exportText = text
+                    exportLauncher.launch("命轮投掷_结算_${CardMerge.fmt(System.currentTimeMillis()).replace(":", "")}.json")
+                    vm.consumeExport()
+                }, colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) {
                     Text("导出本团角色记录卡")
                 }
-                TextButton(onClick = { vm.consumeExport() }) { Text("暂不导出（之后可从库补导）") }
+                TextButton(onClick = { vm.consumeExport() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Palette.Muted)) { Text("暂不导出（之后可从库补导）") }
             }
         }
+        Spacer(Modifier.height(16.dp))
     }
 
     if (showStop) {
         AlertDialog(
             onDismissRequest = { showStop = false },
-            title = { Text("停止跑团 · 结算落库") },
+            containerColor = Palette.PanelBg,
+            titleContentColor = Palette.Brass,
+            textContentColor = Palette.Parchment,
+            title = { Text("停止跑团 · 结算落库", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("选择本次记录状态（会写进导出卡的 outcome，决定玩家侧时间线涂色是否闭合）：")
+                    Text("选择本次记录状态（写进导出卡的 outcome，决定玩家侧时间线涂色是否闭合）：")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = outcome == SessionOutcome.PAUSED, onClick = { outcome = SessionOutcome.PAUSED }, label = { Text("记录暂停") })
-                        FilterChip(selected = outcome == SessionOutcome.COMPLETED, onClick = { outcome = SessionOutcome.COMPLETED }, label = { Text("结团") })
+                        PickChip("记录暂停", outcome == SessionOutcome.PAUSED) { outcome = SessionOutcome.PAUSED }
+                        PickChip("结团", outcome == SessionOutcome.COMPLETED) { outcome = SessionOutcome.COMPLETED }
                     }
-                    Text("必结算：生成会话快照并更新本机角色库；导出为可选，可稍后补导。", style = MaterialTheme.typography.bodySmall)
+                    Text("必结算：生成会话快照并更新本机角色库；导出可选，可稍后补导。",
+                        style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.stopKp(outcome); showStop = false }) { Text("结算并继续") } },
-            dismissButton = { TextButton(onClick = { showStop = false }) { Text("取消") } }
+            confirmButton = {
+                TextButton(onClick = { vm.stopKp(outcome); showStop = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Palette.Brass)) { Text("结算并继续") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStop = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Palette.Muted)) { Text("取消") }
+            }
         )
     }
 }

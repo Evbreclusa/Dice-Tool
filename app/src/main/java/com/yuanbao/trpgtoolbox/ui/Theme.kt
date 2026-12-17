@@ -1,16 +1,18 @@
 package com.yuanbao.trpgtoolbox.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.background
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -24,8 +26,10 @@ object Palette {
     val Brass = Color(0xFFC9A227)
     val BrassDim = Color(0xFF8C6A4A)
     val Parchment = Color(0xFFE8DCC0)
+    val Muted = Color(0xFFBDB096)
     val Teal = Color(0xFF7FA8A0)
-    val Error = Color(0xFFC2544D)
+    val Error = Color(0xFFE08A7A)
+    val PanelBg = Color(0xFF142233)
 }
 
 private val Scheme = darkColorScheme(
@@ -46,10 +50,10 @@ private val Scheme = darkColorScheme(
     surface = Palette.Surface,
     onSurface = Palette.Parchment,
     surfaceVariant = Color(0xFF1E3044),
-    onSurfaceVariant = Color(0xFFC3B79E),
+    onSurfaceVariant = Palette.Muted,
     outline = Color(0xFF6B5B3A),
     error = Palette.Error,
-    onError = Color(0xFFFFFFFF)
+    onError = Color(0xFF1A0A08)
 )
 
 @Composable
@@ -64,20 +68,28 @@ fun AppTheme(bigText: Boolean = false, content: @Composable () -> Unit) {
         titleSmall = TextStyle(fontSize = 20.sp),
         labelLarge = TextStyle(fontSize = 18.sp)
     ) else base
-    // 素材为暗色铜版风格，固定使用暗色方案，不随系统深浅切换
-    MaterialTheme(colorScheme = Scheme, typography = typo, content = content)
+    // 素材为暗色铜版风格，固定暗色方案；全局文字色兜底为羊皮纸浅色，杜绝黑字
+    MaterialTheme(colorScheme = Scheme, typography = typo) {
+        CompositionLocalProvider(LocalContentColor provides Palette.Parchment) {
+            content()
+        }
+    }
 }
 
-/** 全 App 底图：羊皮纸暗纹 + 压暗遮罩，保证前景文字可读 */
+/**
+ * 全 App 唯一背景层：暗纹底图 + 一层固定深色遮罩。
+ * 各页面不再自己叠半透明底色，避免局部忽明忽暗导致文字看不清。
+ */
 @Composable
-fun AppBackdrop() {
-    Box(Modifier.fillMaxSize()) {
+fun AppSurface(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Image(
             painter = painterResource(R.drawable.bg_parchment),
             contentDescription = null,
-            modifier = Modifier.fillMaxSize().alpha(0.55f),
+            modifier = Modifier.fillMaxSize().alpha(0.42f),
             contentScale = ContentScale.Crop
         )
-        Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.40f)))
+        Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.55f)))
+        content()
     }
 }

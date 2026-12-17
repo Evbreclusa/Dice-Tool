@@ -18,13 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.yuanbao.trpgtoolbox.ui.AppBackdrop
+import com.yuanbao.trpgtoolbox.ui.AppSurface
 import com.yuanbao.trpgtoolbox.ui.AppTheme
 import com.yuanbao.trpgtoolbox.ui.CharactersScreen
 import com.yuanbao.trpgtoolbox.ui.DiceScreen
@@ -57,21 +58,19 @@ fun AppNav(vm: AppViewModel) {
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination?.route ?: "dice"
     Scaffold(
-        containerColor = Palette.Ink.copy(alpha = 0.72f),
+        containerColor = Color.Transparent,
+        contentColor = Palette.Parchment,
         topBar = {
             TopAppBar(
-                title = { Text("命轮投掷") },
+                title = { Text("命轮投掷", color = Palette.Brass) },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Palette.Ink.copy(alpha = 0.88f),
+                    containerColor = Palette.Ink,
                     titleContentColor = Palette.Brass
                 )
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = Palette.Ink.copy(alpha = 0.92f),
-                contentColor = Palette.Parchment
-            ) {
+            NavigationBar(containerColor = Palette.Ink, contentColor = Palette.Parchment) {
                 tabs.forEach { (route, label) ->
                     NavigationBarItem(
                         selected = current == route,
@@ -82,8 +81,8 @@ fun AppNav(vm: AppViewModel) {
                             selectedIconColor = Palette.Brass,
                             selectedTextColor = Palette.Brass,
                             indicatorColor = Palette.Brass.copy(alpha = 0.18f),
-                            unselectedIconColor = Palette.Parchment.copy(alpha = 0.7f),
-                            unselectedTextColor = Palette.Parchment.copy(alpha = 0.7f)
+                            unselectedIconColor = Palette.Parchment.copy(alpha = 0.75f),
+                            unselectedTextColor = Palette.Parchment.copy(alpha = 0.75f)
                         )
                     )
                 }
@@ -91,16 +90,17 @@ fun AppNav(vm: AppViewModel) {
         }
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
-            AppBackdrop()
-            NavHost(navController = nav, startDestination = "dice") {
-                composable("dice") { DiceScreen(vm) }
-                composable("characters") { CharactersScreen(vm) }
-                composable("library") { LibraryScreen(vm) }
-                composable("kp") { KpScreen(vm) }
-                composable("settings") { SettingsScreen(vm) }
+            AppSurface {
+                NavHost(navController = nav, startDestination = "dice") {
+                    composable("dice") { DiceScreen(vm) }
+                    composable("characters") { CharactersScreen(vm) }
+                    composable("library") { LibraryScreen(vm) }
+                    composable("kp") { KpScreen(vm) }
+                    composable("settings") { SettingsScreen(vm) }
+                }
+                SimpleMessage(vm)
+                ImportPreviewDialog(vm)
             }
-            SimpleMessage(vm)
-            ImportPreviewDialog(vm)
         }
     }
 }
