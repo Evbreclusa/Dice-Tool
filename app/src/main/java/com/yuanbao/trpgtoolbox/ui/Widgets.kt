@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -238,7 +239,7 @@ fun TagChip(text: String, system: Boolean = false, onRemove: (() -> Unit)? = nul
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PickChip(text: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true) {
+fun PickChip(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     FilterChip(
         selected = selected, onClick = onClick, enabled = enabled,
         label = { Text(text, style = MaterialTheme.typography.bodySmall) },

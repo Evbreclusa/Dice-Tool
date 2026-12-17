@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -55,9 +56,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val enemies: StateFlow<List<EnemyInstance>> = repo.enemies.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val archives: StateFlow<List<KpArchive>> = repo.archives.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val weaponTemplates: StateFlow<List<WeaponPreset>> = repo.weaponTemplates.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val avatarMap: StateFlow<Map<String, String>> = repo.avatars
-        .let { f -> kotlinx.coroutines.flow.map(f) { l: List<com.yuanbao.trpgtoolbox.data.AvatarEntity> -> l.associate { it.uuid to it.data } } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    val avatarMap: StateFlow<Map<String, String>> =
+        repo.avatars.map { l -> l.associate { it.uuid to it.data } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _diceInput = MutableStateFlow("1d100")
     val diceInput: StateFlow<String> = _diceInput
