@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -19,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
@@ -75,8 +77,8 @@ fun AppNav(vm: AppViewModel) {
                     NavigationBarItem(
                         selected = current == route,
                         onClick = { nav.toTab(route) },
-                        label = { Text(label) },
-                        icon = { Text(label.take(1)) },
+                        label = { Text(label, color = if (current == route) Palette.Brass else Palette.Parchment.copy(alpha = 0.75f)) },
+                        icon = { Box(Modifier.size(1.dp)) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Palette.Brass,
                             selectedTextColor = Palette.Brass,

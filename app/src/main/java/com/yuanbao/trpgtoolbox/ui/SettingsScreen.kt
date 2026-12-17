@@ -58,7 +58,9 @@ fun SettingsScreen(vm: AppViewModel) {
             }
             InfoLine("支持", "自有 JSON 人物卡（可带跑团记录）、库整体包、跑团结算文件、纯文本键值卡；导入前必预览确认")
             InfoLine("不兼容", "D&D Beyond / Roll20 / Fantasy Grounds 格式")
-            InfoLine("文件格式", "schema_version v${CardJson.SCHEMA_VERSION}；低版本迁移，高版本拒绝导入")
+            InfoLine("文件格式", "schema_version v${CardJson.SCHEMA_VERSION}；v1 由单一迁移器升级，高版本拒绝导入")
+            InfoLine("整库包", "含三库 + 关联 + 会话 + 时间线 + 日志 + 敌人实例 + KP 存档 + 自定义武器模板 + 压缩头像")
+            InfoLine("单卡/结算卡", "单卡可选「含头像」；结算卡默认不带头像、不携带 KP 侧敌人数据")
         }
 
         SectionTitle("数据")

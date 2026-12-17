@@ -1,5 +1,6 @@
 package com.yuanbao.trpgtoolbox.data
 
+import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -9,7 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import android.content.Context
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** 主表存 JSON 列 + 索引字段；关联、会话、时间线为独立轻量表 */
@@ -78,6 +80,35 @@ data class SnapshotEntity(
     val json: String
 )
 
+/** v2 新增：敌人实例、KP 存档、自定义武器模板、头像数据 */
+@Entity(tableName = "enemy_instances")
+data class EnemyInstanceEntity(
+    @PrimaryKey val uuid: String,
+    val archiveId: String,
+    val json: String
+)
+
+@Entity(tableName = "archives")
+data class ArchiveEntity(
+    @PrimaryKey val id: String,
+    val moduleUuid: String,
+    val state: String,
+    val json: String
+)
+
+@Entity(tableName = "weapon_templates")
+data class WeaponTemplateEntity(
+    @PrimaryKey val id: String,
+    val ruleset: String,
+    val json: String
+)
+
+@Entity(tableName = "avatars")
+data class AvatarEntity(
+    @PrimaryKey val uuid: String,
+    val data: String
+)
+
 @Dao
 interface AppDao {
     @Query("SELECT * FROM cards ORDER BY updatedAt DESC")
@@ -115,17 +146,48 @@ interface AppDao {
     fun observeLogs(limit: Int): Flow<List<LogEntity>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putLog(e: LogEntity)
     @Query("DELETE FROM roll_logs") suspend fun clearLogs()
+    @Query("DELETE FROM roll_logs WHERE id = :id") suspend fun deleteLog(id: String)
 
     @Query("SELECT * FROM snapshots WHERE id = :id")
     suspend fun snapshot(id: String): SnapshotEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSnapshot(e: SnapshotEntity)
+
+    @Query("SELECT * FROM enemy_instances")
+    fun observeEnemies(): Flow<List<EnemyInstanceEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putEnemy(e: EnemyInstanceEntity)
+    @Query("DELETE FROM enemy_instances WHERE uuid = :uuid") suspend fun deleteEnemy(uuid: String)
+
+    @Query("SELECT * FROM archives ORDER BY json")
+    fun observeArchives(): Flow<List<ArchiveEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putArchive(e: ArchiveEntity)
+    @Query("DELETE FROM archives WHERE id = :id") suspend fun deleteArchive(id: String)
+
+    @Query("SELECT * FROM weapon_templates")
+    fun observeWeaponTemplates(): Flow<List<WeaponTemplateEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putWeaponTemplate(e: WeaponTemplateEntity)
+    @Query("DELETE FROM weapon_templates WHERE id = :id") suspend fun deleteWeaponTemplate(id: String)
+
+    @Query("SELECT * FROM avatars")
+    fun observeAvatars(): Flow<List<AvatarEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putAvatar(e: AvatarEntity)
+    @Query("DELETE FROM avatars WHERE uuid = :uuid") suspend fun deleteAvatar(uuid: String)
+}
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `enemy_instances` (`uuid` TEXT NOT NULL, `archiveId` TEXT NOT NULL, `json` TEXT NOT NULL, PRIMARY KEY(`uuid`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `archives` (`id` TEXT NOT NULL, `moduleUuid` TEXT NOT NULL, `state` TEXT NOT NULL, `json` TEXT NOT NULL, PRIMARY KEY(`id`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `weapon_templates` (`id` TEXT NOT NULL, `ruleset` TEXT NOT NULL, `json` TEXT NOT NULL, PRIMARY KEY(`id`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `avatars` (`uuid` TEXT NOT NULL, `data` TEXT NOT NULL, PRIMARY KEY(`uuid`))")
+    }
 }
 
 @Database(
     entities = [CardEntity::class, MonsterEntity::class, ModuleEntity::class,
         RelationEntity::class, SessionEntity::class, TimelineEntity::class,
-        LogEntity::class, SnapshotEntity::class],
-    version = 1, exportSchema = false
+        LogEntity::class, SnapshotEntity::class,
+        EnemyInstanceEntity::class, ArchiveEntity::class, WeaponTemplateEntity::class, AvatarEntity::class],
+    version = 2, exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): AppDao
@@ -135,7 +197,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, AppDatabase::class.java, "trpg_toolbox.db"
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }

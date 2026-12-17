@@ -2,7 +2,10 @@ package com.yuanbao.trpgtoolbox
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yuanbao.trpgtoolbox.core.*
@@ -11,32 +14,11 @@ import com.yuanbao.trpgtoolbox.data.Repository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.util.UUID
-
-data class Combatant(
-    val uuid: String,
-    val name: String,
-    val isMonster: Boolean,
-    val card: CharacterCard? = null,
-    val monster: MonsterCard? = null,
-    val hp: Int = 0,
-    val maxHp: Int = 0,
-    val initiative: Int = 0
-)
-
-/** KP 会话实例（本团快照）：战斗中只改这里，停止跑团时才结算落库 */
-data class KpState(
-    val active: Boolean = false,
-    val sessionId: String = "",
-    val moduleUuid: String? = null,
-    val moduleTitle: String = "",
-    val startedAt: Long = 0,
-    val combatants: List<Combatant> = emptyList(),
-    val turn: Int = 0,
-    val changes: List<StateChange> = emptyList()
-)
 
 data class PendingImport(
     val parsed: ParsedFile,
@@ -44,6 +26,18 @@ data class PendingImport(
     val sameUuidCount: Int,
     val conflictedCount: Int,
     val summary: String
+)
+
+/** 战斗盘展示行：由存档的 combatUuids + 角色库/敌人实例现场拼出 */
+data class Combatant(
+    val uuid: String,
+    val name: String,
+    val isEnemy: Boolean,
+    val hp: Int,
+    val maxHp: Int,
+    val initiative: Int,
+    val avatar: String = "",
+    val status: List<String> = emptyList()
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -58,6 +52,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val sessions: StateFlow<List<SessionRecord>> = repo.sessions.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val timeline: StateFlow<List<TimelineNode>> = repo.allTimeline.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val logs: StateFlow<List<RollLogEntry>> = repo.logs.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val enemies: StateFlow<List<EnemyInstance>> = repo.enemies.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val archives: StateFlow<List<KpArchive>> = repo.archives.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val weaponTemplates: StateFlow<List<WeaponPreset>> = repo.weaponTemplates.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val avatarMap: StateFlow<Map<String, String>> = repo.avatars
+        .let { f -> kotlinx.coroutines.flow.map(f) { l: List<com.yuanbao.trpgtoolbox.data.AvatarEntity> -> l.associate { it.uuid to it.data } } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _diceInput = MutableStateFlow("1d100")
     val diceInput: StateFlow<String> = _diceInput
@@ -67,12 +67,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val message: StateFlow<String> = _message
     private val _pending = MutableStateFlow<PendingImport?>(null)
     val pendingImport: StateFlow<PendingImport?> = _pending
-    private val _kp = MutableStateFlow(KpState())
-    val kp: StateFlow<KpState> = _kp
     private val _bigText = MutableStateFlow(prefs.getBoolean("big_text", false))
     val bigText: StateFlow<Boolean> = _bigText
     private val _exportReady = MutableStateFlow<String?>(null)
     val exportReady: StateFlow<String?> = _exportReady
+    private val _openArchiveId = MutableStateFlow<String?>(null)
+    val openArchiveId: StateFlow<String?> = _openArchiveId
+    val currentArchive: StateFlow<KpArchive?> = combine(_openArchiveId, archives) { id, l ->
+        l.firstOrNull { it.id == id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val shortcuts = listOf("1d100", "d20优势", "d20劣势", "3d6", "4d6kh3", "1d8+3", "1d100b1", "1d100p1")
 
@@ -85,61 +88,98 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 骰子与日志 ----------------
 
-    fun roll(expr: String = _diceInput.value, hidden: Boolean = false, cardName: String = "", fieldLabel: String = "", grade: String = ""): RollResult? {
-        return try {
-            val r = roller.roll(expr)
-            _lastRoll.value = r
-            viewModelScope.launch {
-                repo.saveLog(RollLogEntry(
-                    expression = expr, diceDetail = r.detail, total = r.total,
-                    cardName = cardName, fieldLabel = fieldLabel, grade = grade,
-                    hidden = hidden, revealed = !hidden, sessionId = _kp.value.sessionId.ifBlank { null }
-                ))
-            }
-            r
-        } catch (e: Exception) {
-            notify("骰式错误：${e.message}")
-            null
+    fun roll(expr: String = _diceInput.value): RollResult? = try {
+        val r = roller.roll(expr)
+        _lastRoll.value = r
+        viewModelScope.launch {
+            repo.saveLog(RollLogEntry(expression = expr, diceDetail = r.detail, total = r.total))
         }
-    }
+        r
+    } catch (e: Exception) { notify("骰式错误：${e.message}"); null }
 
-    /** 暗骰：本地随机 + 事后揭示，日志默认折叠打码 */
-    fun rollHidden(expr: String) = roll(expr, hidden = true)
+    /** 判定卡片纯掷骰（无判定项）：日志只记时间与结果 */
+    fun rollRaw(archiveId: String?, expr: String, hidden: Boolean) {
+        try {
+            val r = roller.roll(expr)
+            if (!hidden) _lastRoll.value = r
+            viewModelScope.launch {
+                repo.saveLog(RollLogEntry(expression = expr, diceDetail = if (hidden) "" else r.detail,
+                    total = if (hidden) 0 else r.total, hidden = hidden, revealed = !hidden,
+                    archiveId = archiveId, sessionId = archives.value.firstOrNull { it.id == archiveId }?.sessionId))
+            }
+            notify(if (hidden) "暗骰已记录（结果打码）" else "已投掷")
+        } catch (e: Exception) { notify("骰式错误：${e.message}") }
+    }
 
     fun revealLog(id: String) {
         viewModelScope.launch {
             logs.value.firstOrNull { it.id == id }?.let { repo.saveLog(it.copy(hidden = false, revealed = true)) }
+            notify("已揭示暗骰结果")
         }
+    }
+
+    fun deleteLog(id: String) {
+        viewModelScope.launch { repo.deleteLog(id); notify("已删除该条记录") }
     }
 
     fun clearLogs() { viewModelScope.launch { repo.clearLogs(); notify("检定日志已清空") } }
 
-    // ---------------- 检定 ----------------
+    // ---------------- 检定（判定卡片 / 技能卡通用） ----------------
 
+    /**
+     * 统一判定入口：把判定项（属性/技能/武器）带进日志。
+     * 暗骰不写首页结果区，只在揭示后于日志可见。
+     */
     fun performCheck(
-        card: CharacterCard, desc: CheckDescriptor,
-        difficultyKey: String, advantage: Int, dc: Int?, hidden: Boolean = false
+        desc: CheckDescriptor,
+        difficultyKey: String, advantage: Int, dc: Int?,
+        cardUuid: String? = null, cardName: String = "",
+        hidden: Boolean = false, archiveId: String? = null
     ): Pair<RollResult, CheckOutcome>? {
-        val rules = Ruleset.of(card.ruleset)
+        val rules = Ruleset.of(desc.ruleset)
         val expr = rules.buildDice(desc, advantage)
         val r = try { roller.roll(expr) } catch (e: Exception) { notify("骰式错误：${e.message}"); return null }
         val diff = rules.difficulty(difficultyKey)
         val outcome = rules.evaluate(desc, diff, dc, r)
         val final = rules.finalTotal(desc, r)
-        _lastRoll.value = r
+        if (!hidden) _lastRoll.value = r
         viewModelScope.launch {
             repo.saveLog(RollLogEntry(
-                cardUuid = card.uuid, cardName = card.displayName(), expression = expr,
-                diceDetail = r.detail, total = final, fieldKey = desc.fieldKey,
-                fieldLabel = desc.fieldLabel, difficulty = diff.label, advantage = advantage,
-                grade = outcome.grade, hidden = hidden, revealed = !hidden,
-                sessionId = _kp.value.sessionId.ifBlank { null }
+                cardUuid = cardUuid, cardName = cardName, expression = expr,
+                diceDetail = if (hidden) "" else r.detail, total = if (hidden) 0 else final,
+                fieldKey = desc.fieldKey, fieldLabel = desc.fieldLabel,
+                difficulty = diff.label, advantage = advantage, grade = outcome.grade,
+                hidden = hidden, revealed = !hidden, archiveId = archiveId,
+                sessionId = archives.value.firstOrNull { it.id == archiveId }?.sessionId
             ))
         }
         return r to outcome
     }
 
+    /** 从卡面生成可判定项；敌人实例用 checkItems + 武器 */
+    fun descriptorsFor(uuid: String): List<CheckDescriptor> {
+        characters.value.firstOrNull { it.uuid == uuid }?.let { return Ruleset.of(it.ruleset).descriptors(it) }
+        val e = enemies.value.firstOrNull { it.uuid == uuid } ?: return emptyList()
+        val out = mutableListOf<CheckDescriptor>()
+        e.checkItems.forEach { (k, v) -> out += CheckDescriptor(e.ruleset, k, k, FieldType.SKILL, v,
+            if (e.ruleset == RulesetId.COC7) "1d100" else "1d20", "敌人判定项") }
+        e.weapons.forEach { w -> if (w.name.isNotBlank())
+            out += CheckDescriptor(e.ruleset, "weapon:${w.name}", w.name, FieldType.WEAPON, w.successRate(),
+                if (e.ruleset == RulesetId.COC7) "1d100" else "1d20", "使用技能：${w.skill}") }
+        return out
+    }
+
+    fun descriptorFor(uuid: String, fieldKey: String): CheckDescriptor? =
+        descriptorsFor(uuid).firstOrNull { it.fieldKey == fieldKey }
+
     // ---------------- 人物卡 ----------------
+
+    private fun defaultSkillConfig(card: CharacterCard): SkillConfig {
+        val occ = Occupations.of(card.meta.occupation)
+        val rows = mutableMapOf<String, SkillRowMeta>()
+        card.skills.keys.forEach { k -> rows[k] = SkillRowMeta(occupation = k in occ) }
+        return SkillConfig(rows = rows)
+    }
 
     fun newCard(ruleset: RulesetId, name: String, randomize: Boolean = true) {
         viewModelScope.launch {
@@ -165,7 +205,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 card.current["mp"] = rules.derivedValue(card, "mp_max")
                 card.current["san"] = rules.derivedValue(card, "san_init")
             }
-            repo.saveCard(card)
+            repo.saveCard(card.copy(skillConfig = defaultSkillConfig(card)))
             notify("已创建 ${card.displayName()}")
         }
     }
@@ -199,10 +239,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 库 ----------------
 
-    fun saveMonster(m: MonsterCard) { viewModelScope.launch { repo.saveMonster(m); notify("怪物卡已保存") } }
-    fun deleteMonster(m: MonsterCard) { viewModelScope.launch { repo.deleteMonster(m.uuid) } }
+    fun saveMonster(m: MonsterCard) { viewModelScope.launch { repo.saveMonster(m); notify("敌人模板已保存") } }
+    fun deleteMonster(m: MonsterCard) { viewModelScope.launch { repo.deleteMonster(m.uuid); notify("敌人模板已删除") } }
     fun saveModule(m: ModuleDoc) { viewModelScope.launch { repo.saveModule(m); notify("模组已保存") } }
-    fun deleteModule(m: ModuleDoc) { viewModelScope.launch { repo.deleteModule(m.uuid) } }
+    fun deleteModule(m: ModuleDoc) { viewModelScope.launch { repo.deleteModule(m.uuid); notify("模组已删除") } }
 
     fun linkCharacterToModule(cardUuid: String, moduleUuid: String) {
         viewModelScope.launch {
@@ -239,6 +279,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------- 头像 ----------------
+
+    /** 从相册选图：压缩 256×256 JPEG → base64 存本机，卡里只存相对名 */
+    fun setAvatar(uri: Uri, uuid: String, kind: String) {
+        viewModelScope.launch {
+            try {
+                val stream = getApplication<Application>().contentResolver.openInputStream(uri) ?: return@launch
+                val bmp = BitmapFactory.decodeStream(stream) ?: return@launch
+                stream.close()
+                val w = bmp.width; val h = bmp.height
+                val side = minOf(w, h).coerceAtLeast(1)
+                val cropped = Bitmap.createBitmap(bmp, (w - side) / 2, (h - side) / 2, side, side)
+                val scaled = Bitmap.createScaledBitmap(cropped, 256, 256, true)
+                val bos = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 80, bos)
+                val data = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+                repo.saveAvatar(uuid, data)
+                when (kind) {
+                    "card" -> characters.value.firstOrNull { it.uuid == uuid }?.let { repo.saveCard(it.copy(avatar = "avatar:$uuid")) }
+                    "monster" -> monsters.value.firstOrNull { it.uuid == uuid }?.let { repo.saveMonster(it.copy(avatar = "avatar:$uuid")) }
+                    "module" -> modules.value.firstOrNull { it.uuid == uuid }?.let { repo.saveModule(it.copy(avatar = "avatar:$uuid")) }
+                }
+                notify("头像已设置（仅本机保存）")
+            } catch (e: Exception) { notify("头像读取失败：${e.message}") }
+        }
+    }
+
+    fun removeAvatar(uuid: String, kind: String) {
+        viewModelScope.launch {
+            repo.deleteAvatar(uuid)
+            when (kind) {
+                "card" -> characters.value.firstOrNull { it.uuid == uuid }?.let { repo.saveCard(it.copy(avatar = "")) }
+                "monster" -> monsters.value.firstOrNull { it.uuid == uuid }?.let { repo.saveMonster(it.copy(avatar = "")) }
+                "module" -> modules.value.firstOrNull { it.uuid == uuid }?.let { repo.saveModule(it.copy(avatar = "")) }
+            }
+            notify("已移除头像")
+        }
+    }
+
+    fun avatarData(uuid: String): String = avatarMap.value[uuid] ?: ""
+
+    // ---------------- 自定义武器模板 ----------------
+
+    fun saveWeaponTemplate(w: WeaponPreset) {
+        viewModelScope.launch { repo.saveWeaponTemplate(w); notify("武器模板已保存") }
+    }
+    fun deleteWeaponTemplate(w: WeaponPreset) {
+        viewModelScope.launch { repo.deleteWeaponTemplate("${w.name}|${w.category}"); notify("武器模板已移除") }
+    }
+    fun weaponTemplatesFor(id: RulesetId): List<WeaponPreset> =
+        (WeaponPresets.of(id) + weaponTemplates.value).distinctBy { it.name + it.category }
+
     // ---------------- 导入导出（SAF） ----------------
 
     fun writeUri(uri: Uri, text: String): Boolean = try {
@@ -251,21 +343,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
     } catch (e: Exception) { notify("读取失败：${e.message}"); null }
 
-    fun exportCard(card: CharacterCard, delta: SessionDelta? = null): String =
-        CardJson.encodeCharacter(card, delta).toString(2)
+    /** 单卡导出：默认不带头像，可开「含头像」 */
+    fun exportCard(card: CharacterCard, delta: SessionDelta? = null, withAvatar: Boolean = false): String =
+        CardJson.encodeCharacter(card, delta, if (withAvatar) avatarData(card.uuid).takeIf { it.isNotBlank() } else null).toString(2)
 
-    fun exportBundleText(): String {
-        // 同步取当前内存快照，避免阻塞 UI
-        return CardJson.encodeBundle(LibraryBundle(
-            characters = characters.value.toMutableList(),
-            monsters = monsters.value.toMutableList(),
-            modules = modules.value.toMutableList(),
-            relations = relations.value.toMutableList(),
-            sessions = sessions.value.toMutableList(),
-            timeline = timeline.value.toMutableList(),
-            rollLogs = logs.value.toMutableList()
-        )).toString(2)
-    }
+    fun exportBundleText(): String = CardJson.encodeBundle(LibraryBundle(
+        characters = characters.value.toMutableList(),
+        monsters = monsters.value.toMutableList(),
+        modules = modules.value.toMutableList(),
+        relations = relations.value.toMutableList(),
+        sessions = sessions.value.toMutableList(),
+        timeline = timeline.value.toMutableList(),
+        rollLogs = logs.value.toMutableList(),
+        enemies = enemies.value.toMutableList(),
+        archives = archives.value.toMutableList(),
+        weaponTemplates = weaponTemplates.value.toMutableList(),
+        avatars = avatarMap.value.toMutableMap()
+    )).toString(2)
 
     fun exportSessionText(cards: List<CharacterCard>, delta: SessionDelta?, session: SessionRecord?): String =
         CardJson.encodeSessionExport(cards, delta, session).toString(2)
@@ -287,7 +381,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val summary = when (parsed) {
             is ParsedFile.CardFile -> "人物卡：${parsed.card.displayName()}${if (parsed.delta != null) "（含跑团记录）" else ""}"
             is ParsedFile.SessionExport -> "跑团结算文件：${cards.size} 张角色卡"
-            is ParsedFile.BundleFile -> "库整体包：${cards.size} 卡 / ${parsed.bundle.monsters.size} 怪物 / ${parsed.bundle.modules.size} 模组"
+            is ParsedFile.BundleFile -> "库整体包：${cards.size} 卡 / ${parsed.bundle.monsters.size} 敌人 / ${parsed.bundle.modules.size} 模组"
             is ParsedFile.PlainText -> "纯文本角色卡：${parsed.card.displayName()}"
             else -> "未知文件"
         }
@@ -298,7 +392,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelImport() { _pending.value = null }
     fun consumeExport() { _exportReady.value = null }
 
-    /** decision 由预览页三选一给出；uuid 一致时才生效 */
+    /** decision 由预览页三选一给出；uuid 一致时才生效。头像只在整卡覆盖时换 */
     fun commitImport(decision: CardMerge.Decision) {
         val p = _pending.value ?: return
         _pending.value = null
@@ -313,7 +407,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 is ParsedFile.BundleFile -> importBundle(p.parsed.bundle, decision)
                 is ParsedFile.PlainText -> { repo.saveCard(p.parsed.card); notify("纯文本卡已加入角色库") }
                 else -> {
-                    importCards(p.cards, delta, decision)
+                    importCards(p.cards, delta, decision, (p.parsed as? ParsedFile.CardFile)?.avatarData)
                     (p.parsed as? ParsedFile.SessionExport)?.session?.let { repo.saveSession(it) }
                 }
             }
@@ -321,7 +415,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun importCards(cards: List<CharacterCard>, delta: SessionDelta?, decision: CardMerge.Decision) {
+    private suspend fun importCards(cards: List<CharacterCard>, delta: SessionDelta?, decision: CardMerge.Decision,
+                                    avatarData: String? = null) {
         var seq = nextSeq()
         cards.forEach { incoming ->
             val local = characters.value.firstOrNull { it.uuid == incoming.uuid }
@@ -331,7 +426,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             seq += 2
             result.backup?.let { repo.saveSnapshot(ref, it) }
             result.nodes.forEach { repo.saveTimeline(it) }
-            result.card?.let { repo.saveCard(it) }
+            result.card?.let { c ->
+                // 只合并状态字段时不动头像
+                val finalCard = if (use == CardMerge.Decision.STATE_ONLY && local != null)
+                    c.copy(avatar = local.avatar) else c
+                repo.saveCard(finalCard)
+            }
+            // 单卡/整卡覆盖才落地内嵌头像数据
+            if (use == CardMerge.Decision.OVERWRITE && avatarData != null) {
+                repo.saveAvatar(incoming.uuid, avatarData)
+            }
             if (delta?.outcome == SessionOutcome.COMPLETED && delta.moduleUuid != null) {
                 repo.saveRelation(Relation(type = RelationType.CHARACTER_PLAYED_MODULE,
                     fromUuid = incoming.uuid, toUuid = delta.moduleUuid))
@@ -346,142 +450,265 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         b.sessions.forEach { repo.saveSession(it) }
         b.timeline.forEach { repo.saveTimeline(it) }
         b.rollLogs.forEach { repo.saveLog(it) }
+        b.enemies.forEach { repo.saveEnemy(it) }
+        b.archives.forEach { repo.saveArchive(it) }
+        b.weaponTemplates.forEach { repo.saveWeaponTemplate(it) }
+        b.avatars.forEach { (uuid, data) -> repo.saveAvatar(uuid, data) }
         importCards(b.characters, null, decision)
     }
 
-    // ---------------- KP 桌面台 ----------------
+    // ---------------- KP 存档 ----------------
 
-    fun startKp(moduleUuid: String? = null) {
-        val mod = modules.value.firstOrNull { it.uuid == moduleUuid }
-        _kp.value = KpState(active = true, sessionId = UUID.randomUUID().toString(),
-            moduleUuid = moduleUuid, moduleTitle = mod?.title ?: "", startedAt = System.currentTimeMillis())
-        notify("KP 桌面台已开启")
-    }
-
-    fun addCombatant(card: CharacterCard) {
-        val s = _kp.value
-        if (!s.active || s.combatants.any { it.uuid == card.uuid }) return
-        val rules = Ruleset.of(card.ruleset)
-        val hp = card.current["hp"] ?: rules.derivedValue(card, "hp_max")
-        _kp.value = s.copy(combatants = s.combatants + Combatant(card.uuid, card.displayName(), false, card = card, hp = hp, maxHp = rules.derivedValue(card, "hp_max")))
-    }
-
-    fun addMonsterCombatant(m: MonsterCard) {
-        val s = _kp.value
-        if (!s.active || s.combatants.any { it.uuid == m.uuid }) return
-        val hp = m.current["hp"] ?: (m.attributes["hp"] ?: 10)
-        _kp.value = s.copy(combatants = s.combatants + Combatant(m.uuid, m.name, true, monster = m, hp = hp, maxHp = hp))
-    }
-
-    fun removeCombatant(uuid: String) {
-        val s = _kp.value
-        _kp.value = s.copy(combatants = s.combatants.filter { it.uuid != uuid }, turn = s.turn.coerceAtMost((s.combatants.size - 2).coerceAtLeast(0)))
-    }
-
-    fun rollInitiative() {
-        val s = _kp.value
-        val sorted = s.combatants.map { c ->
-            val dice = "1d20" + (c.card?.let { "+${Ruleset.of(it.ruleset).derivedValue(it, "initiative")}" } ?: "")
-            c.copy(initiative = try { roller.roll(dice).total } catch (e: Exception) { roller.roll("1d20").total })
-        }.sortedByDescending { it.initiative }
-        _kp.value = s.copy(combatants = sorted, turn = 0)
-        notify("先攻已掷并排序")
-    }
-
-    fun nextTurn() {
-        val s = _kp.value
-        if (s.combatants.isEmpty()) return
-        _kp.value = s.copy(turn = (s.turn + 1) % s.combatants.size)
-    }
-
-    /** 固定值或骰式增减；只改会话实例的当前值，可撤销 */
-    fun applyChange(uuid: String, field: String, kind: StateChangeKind, amount: Int, expression: String, note: String) {
-        val s = _kp.value
-        val idx = s.combatants.indexOfFirst { it.uuid == uuid }
-        if (idx < 0) return
-        val real = if (kind == StateChangeKind.DICE) {
-            try { roller.roll(expression).total } catch (e: Exception) { notify("骰式错误：${e.message}"); return }
-        } else amount
-        val delta = if (field == "hp") -real else real
-        val c = s.combatants[idx]
-        val updated = c.copy(hp = (c.hp + delta).coerceAtLeast(0).coerceAtMost(c.maxHp.coerceAtLeast(0)))
-        val change = StateChange(uuid, field, kind, real, expression, note)
-        val list = s.combatants.toMutableList(); list[idx] = updated
-        _kp.value = s.copy(combatants = list, changes = s.changes + change)
+    fun createArchive(moduleUuid: String? = null) {
         viewModelScope.launch {
-            repo.saveLog(RollLogEntry(
-                cardName = c.name, expression = if (kind == StateChangeKind.DICE) expression else "${if (delta > 0) "+" else ""}$delta",
-                total = real, fieldLabel = StateEngine.fieldLabel(field), grade = "状态增减",
-                hidden = false, revealed = true, sessionId = s.sessionId.ifBlank { null }
-            ))
+            val mod = modules.value.firstOrNull { it.uuid == moduleUuid }
+            val a = KpArchive(moduleUuid = moduleUuid, moduleTitle = mod?.title ?: "自由团",
+                ruleset = mod?.ruleset ?: RulesetId.COC7)
+            repo.saveArchive(a)
+            _openArchiveId.value = a.id
+            notify("已创建存档：${a.moduleTitle}")
         }
-        notify("${c.name} ${StateEngine.fieldLabel(field)} ${if (delta > 0) "+" else ""}$delta")
     }
 
-    fun undoChange() {
-        val s = _kp.value
-        val last = s.changes.lastOrNull() ?: return
-        val idx = s.combatants.indexOfFirst { it.uuid == last.targetUuid }
-        if (idx < 0) return
-        val back = if (last.field == "hp") last.amount else -last.amount
-        val c = s.combatants[idx]
-        val list = s.combatants.toMutableList()
-        list[idx] = c.copy(hp = (c.hp + back).coerceAtLeast(0))
-        _kp.value = s.copy(combatants = list, changes = s.changes.dropLast(1))
-        notify("已撤销上一步")
+    /** 停团结算：仍弹选「暂停/结团」写进导出卡，用于玩家侧时间线涂色闭合 */
+    fun resumeArchive(id: String) {
+        viewModelScope.launch {
+            archives.value.firstOrNull { it.id == id }?.let {
+                repo.saveArchive(it.copy(state = "running", endedAt = 0))
+                _openArchiveId.value = id
+                notify("已续团（同一存档）")
+            }
+        }
     }
 
-    /** 停止跑团：必结算落库、导出可选；outcome 写进导出卡，玩家导入即闭环 */
-    fun stopKp(outcome: SessionOutcome): List<CharacterCard> {
-        val s = _kp.value
-        if (!s.active) return emptyList()
+    fun openArchive(id: String?) { _openArchiveId.value = id }
+
+    private fun updateArchive(f: (KpArchive) -> KpArchive) {
+        val id = _openArchiveId.value ?: return
+        viewModelScope.launch {
+            val a = archives.value.firstOrNull { it.id == id } ?: return@launch
+            repo.saveArchive(f(a))
+        }
+    }
+
+    fun stopArchive(outcome: SessionOutcome) {
+        val a = currentArchive.value ?: return
         val now = System.currentTimeMillis()
         val seq = nextSeq()
-        val players = s.combatants.filter { !it.isMonster && it.card != null }
         val delta = SessionDelta(
-            sessionId = s.sessionId, moduleUuid = s.moduleUuid, moduleTitle = s.moduleTitle,
-            outcome = outcome, startedAt = s.startedAt, endedAt = now,
-            participantUuids = s.combatants.map { it.uuid }.toMutableList(),
-            stateChanges = s.changes.toMutableList(), seq = seq
+            sessionId = a.sessionId, moduleUuid = a.moduleUuid, moduleTitle = a.moduleTitle,
+            outcome = outcome, startedAt = a.startedAt, endedAt = now,
+            participantUuids = a.characterUuids.toMutableList(),
+            stateChanges = a.changes.toMutableList(), seq = seq
         )
         val session = SessionRecord(
-            sessionId = s.sessionId, moduleUuid = s.moduleUuid, moduleTitle = s.moduleTitle,
-            outcome = outcome, startedAt = s.startedAt, endedAt = now,
-            participantUuids = s.combatants.map { it.uuid }.toMutableList(),
-            stateChanges = s.changes.toMutableList(), seq = seq
+            sessionId = a.sessionId, moduleUuid = a.moduleUuid, moduleTitle = a.moduleTitle,
+            outcome = outcome, startedAt = a.startedAt, endedAt = now,
+            participantUuids = a.characterUuids.toMutableList(),
+            stateChanges = a.changes.toMutableList(), seq = seq
         )
-        val exported = players.map { c ->
-            val card = c.card!!.copy(current = c.card.current.toMutableMap())
-            card.current["hp"] = c.hp
-            card.copy(activeSessionRef = if (outcome == SessionOutcome.COMPLETED) null else s.sessionId)
+        val exported = a.characterUuids.mapNotNull { uuid ->
+            characters.value.firstOrNull { it.uuid == uuid }?.let { card ->
+                val c = card.copy(current = card.current.toMutableMap())
+                a.currentValues.forEach { (k, v) -> if (k.startsWith("$uuid:")) c.current[k.removePrefix("$uuid:")] = v }
+                c.copy(activeSessionRef = if (outcome == SessionOutcome.COMPLETED) null else a.sessionId)
+            }
         }
         viewModelScope.launch {
+            repo.saveArchive(a.copy(state = "stopped", outcome = outcome, endedAt = now))
             repo.saveSession(session)
             exported.forEach { card ->
                 repo.saveCard(card.copy(baseRevision = card.baseRevision + 1, updatedAt = now))
                 if (outcome == SessionOutcome.COMPLETED) {
                     repo.saveTimeline(TimelineNode(
                         cardUuid = card.uuid, seq = seq, kind = TimelineKind.SESSION_END,
-                        sessionId = s.sessionId, moduleUuid = s.moduleUuid, moduleTitle = s.moduleTitle,
-                        outcome = SessionOutcome.COMPLETED, label = "结团 · ${s.moduleTitle.ifBlank { "未命名模组" }}", locked = true
-                    ))
-                    if (s.moduleUuid != null) repo.saveRelation(Relation(
-                        type = RelationType.CHARACTER_PLAYED_MODULE, fromUuid = card.uuid, toUuid = s.moduleUuid
-                    ))
+                        sessionId = a.sessionId, moduleUuid = a.moduleUuid, moduleTitle = a.moduleTitle,
+                        outcome = SessionOutcome.COMPLETED, label = "结团 · ${a.moduleTitle}", locked = true))
+                    if (a.moduleUuid != null) repo.saveRelation(Relation(
+                        type = RelationType.CHARACTER_PLAYED_MODULE, fromUuid = card.uuid, toUuid = a.moduleUuid))
                 } else {
                     repo.saveTimeline(TimelineNode(
                         cardUuid = card.uuid, seq = seq, kind = TimelineKind.SESSION_START,
-                        sessionId = s.sessionId, moduleUuid = s.moduleUuid, moduleTitle = s.moduleTitle,
-                        outcome = SessionOutcome.PAUSED, label = "跑团中 · ${s.moduleTitle.ifBlank { "未命名模组" }}（暂停）"
-                    ))
+                        sessionId = a.sessionId, moduleUuid = a.moduleUuid, moduleTitle = a.moduleTitle,
+                        outcome = SessionOutcome.PAUSED, label = "跑团中 · ${a.moduleTitle}（暂停）"))
+                }
+            }
+            // 结团：存活敌人实例归档只读；死亡不销毁，留在卡盒由 KP 手动销毁
+            enemies.value.filter { it.archiveId == a.id && !it.dead }.forEach { repo.saveEnemy(it.copy(archived = true)) }
+        }
+        _openArchiveId.value = null
+        _exportReady.value = exportSessionText(exported, delta, session)
+        notify(if (outcome == SessionOutcome.COMPLETED) "已结团，结算落库完成，可导出角色卡" else "已暂停，结算落库完成，可导出角色卡")
+    }
+
+    fun deleteArchive(id: String) {
+        viewModelScope.launch {
+            enemies.value.filter { it.archiveId == id }.forEach { repo.deleteEnemy(it.uuid) }
+            repo.deleteArchive(id)
+            if (_openArchiveId.value == id) _openArchiveId.value = null
+            notify("存档已删除")
+        }
+    }
+
+    // ---------------- 角色卡盒 / 敌人卡盒 ----------------
+
+    fun addCharacterToBox(uuid: String) = updateArchive { a ->
+        if (uuid in a.characterUuids) a else a.copy(characterUuids = (a.characterUuids + uuid).toMutableList())
+    }
+
+    fun removeCharacterFromBox(uuid: String) = updateArchive { a ->
+        a.copy(characterUuids = (a.characterUuids - uuid).toMutableList(),
+            combatUuids = (a.combatUuids - uuid).toMutableList())
+    }
+
+    /** 从敌人模板或现场空白创建独立实例，加入敌人卡盒；全程不动模板 */
+    fun createEnemy(archiveId: String, template: MonsterCard?, name: String) {
+        viewModelScope.launch {
+            val a = archives.value.firstOrNull { it.id == archiveId } ?: return@launch
+            val count = enemies.value.count { it.archiveId == archiveId } + 1
+            val e = if (template != null) EnemyInstance(
+                templateUuid = template.uuid, archiveId = archiveId, moduleUuid = a.moduleUuid,
+                ruleset = template.ruleset, name = name.ifBlank { "${template.name} #$count" },
+                avatar = template.avatar,
+                attributes = template.attributes.toMutableMap(),
+                current = (template.current.toMutableMap().apply { if (!containsKey("hp")) put("hp", template.attributes["hp"] ?: 10) }),
+                damage = template.damage, armor = template.armor, notes = template.notes,
+                checkItems = template.checkItems.toMutableMap(),
+                weapons = template.weapons.map { it.copy() }.toMutableList()
+            ) else EnemyInstance(
+                archiveId = archiveId, moduleUuid = a.moduleUuid, ruleset = a.ruleset,
+                name = name.ifBlank { "敌人 #$count" },
+                attributes = mutableMapOf("hp" to 10),
+                current = mutableMapOf("hp" to 10),
+                checkItems = mutableMapOf("侦查" to 50, "格斗(斗殴)" to 50)
+            )
+            repo.saveEnemy(e)
+            val updated = a.copy(enemyUuids = (a.enemyUuids + e.uuid).toMutableList())
+            repo.saveArchive(updated)
+            notify("已创建敌人：${e.name}")
+        }
+    }
+
+    fun updateEnemy(e: EnemyInstance) {
+        if (e.archived) { notify("已归档实例为只读"); return }
+        viewModelScope.launch { repo.saveEnemy(e) }
+    }
+
+    fun destroyEnemy(uuid: String) {
+        viewModelScope.launch {
+            repo.deleteEnemy(uuid)
+            updateArchive { a -> a.copy(enemyUuids = (a.enemyUuids - uuid).toMutableList(),
+                combatUuids = (a.combatUuids - uuid).toMutableList()) }
+            notify("敌人已销毁（模板不受影响）")
+        }
+    }
+
+    fun setEnemyStatus(uuid: String, status: List<String>, dead: Boolean) {
+        viewModelScope.launch {
+            enemies.value.firstOrNull { it.uuid == uuid }?.let { repo.saveEnemy(it.copy(
+                status = status.toMutableList(), dead = dead)) }
+        }
+    }
+
+    // ---------------- 战斗操作盘 ----------------
+
+    fun combatants(a: KpArchive): List<Combatant> = a.combatUuids.mapNotNull { uuid ->
+        val hpKey = "$uuid:hp"
+        characters.value.firstOrNull { it.uuid == uuid }?.let { c ->
+            Combatant(uuid, c.displayName(), false,
+                a.currentValues[hpKey] ?: (c.current["hp"] ?: Ruleset.of(c.ruleset).derivedValue(c, "hp_max")),
+                Ruleset.of(c.ruleset).derivedValue(c, "hp_max"), a.initiatives[uuid] ?: 0, c.avatar,
+                a.combatStatus[uuid] ?: emptyList())
+        } ?: enemies.value.firstOrNull { it.uuid == uuid }?.let { e ->
+            Combatant(uuid, e.name, true, a.currentValues[hpKey] ?: e.hp(), e.maxHp(),
+                a.initiatives[uuid] ?: 0, e.avatar, a.combatStatus[uuid] ?: emptyList())
+        }
+    }
+
+    fun addToCombat(uuid: String) = updateArchive { a ->
+        if (uuid in a.combatUuids) a else a.copy(combatUuids = (a.combatUuids + uuid).toMutableList())
+    }
+
+    fun removeFromCombat(uuid: String) = updateArchive { a ->
+        a.copy(combatUuids = (a.combatUuids - uuid).toMutableList())
+    }
+
+    fun rollInitiative() {
+        val a = currentArchive.value ?: return
+        val m = mutableMapOf<String, Int>()
+        a.combatUuids.forEach { uuid ->
+            val bonus = characters.value.firstOrNull { it.uuid == uuid }?.let {
+                Ruleset.of(it.ruleset).derivedValue(it, "initiative") } ?: 0
+            m[uuid] = try { roller.roll("1d20+$bonus").total } catch (e: Exception) { roller.roll("1d20").total }
+        }
+        updateArchive { x -> x.copy(initiatives = m, combatUuids = a.combatUuids.sortedByDescending { m[it] ?: 0 }.toMutableList(), turn = 0) }
+        notify("先攻已掷并排序")
+    }
+
+    fun nextTurn() {
+        updateArchive { a -> if (a.combatUuids.isEmpty()) a else a.copy(turn = (a.turn + 1) % a.combatUuids.size) }
+    }
+
+    /** 只读卡/战斗盘的状态当前值：只改存档 currentValues，不碰库内原卡 */
+    fun setCombatantValue(uuid: String, field: String, value: Int) = updateArchive { a ->
+        val m = a.currentValues.toMutableMap()
+        m["$uuid:$field"] = value.coerceAtLeast(0)
+        a.copy(currentValues = m)
+    }
+
+    /** 固定值或骰式增减；只改会话实例的当前值，可撤销 */
+    fun applyChange(uuid: String, field: String, kind: StateChangeKind, amount: Int, expression: String, note: String) {
+        val a = currentArchive.value ?: return
+        val real = if (kind == StateChangeKind.DICE) {
+            try { roller.roll(expression).total } catch (e: Exception) { notify("骰式错误：${e.message}"); return }
+        } else amount
+        val delta = if (field == "hp") -real else real
+        val key = "$uuid:hp"
+        val cur = a.currentValues[key] ?: combatants(a).firstOrNull { it.uuid == uuid }?.hp ?: 0
+        val change = StateChange(uuid, field, kind, real, expression, note)
+        updateArchive { x ->
+            val m = x.currentValues.toMutableMap()
+            m[key] = (cur + delta).coerceAtLeast(0)
+            x.copy(currentValues = m, changes = (x.changes + change).toMutableList())
+        }
+        viewModelScope.launch {
+            repo.saveLog(RollLogEntry(
+                cardName = combatants(a).firstOrNull { it.uuid == uuid }?.name ?: "",
+                expression = if (kind == StateChangeKind.DICE) expression else "${if (delta > 0) "+" else ""}$delta",
+                diceDetail = "", total = real, fieldLabel = StateEngine.fieldLabel(field),
+                grade = "状态增减", archiveId = a.id, sessionId = a.sessionId))
+        }
+        notify("${StateEngine.fieldLabel(field)} ${if (delta > 0) "+" else ""}$delta")
+    }
+
+    fun undoChange() {
+        val a = currentArchive.value ?: return
+        val last = a.changes.lastOrNull() ?: return
+        val key = "${last.targetUuid}:hp"
+        val cur = a.currentValues[key] ?: combatants(a).firstOrNull { it.uuid == last.targetUuid }?.hp ?: 0
+        val back = if (last.field == "hp") last.amount else -last.amount
+        updateArchive { x ->
+            val m = x.currentValues.toMutableMap(); m[key] = (cur + back).coerceAtLeast(0)
+            x.copy(currentValues = m, changes = x.changes.dropLast(1).toMutableList())
+        }
+        notify("已撤销上一步")
+    }
+
+    /** 战斗结束：KP 手动标记，不选则无；死亡只是标记，不销毁敌人 */
+    fun finishCombat(marks: Map<String, List<String>>) {
+        val a = currentArchive.value ?: return
+        updateArchive { x -> x.copy(combatStatus = marks.mapValues { it.value.toMutableList() }.toMutableMap()) }
+        viewModelScope.launch {
+            marks.forEach { (uuid, list) ->
+                enemies.value.firstOrNull { it.uuid == uuid }?.let { e ->
+                    repo.saveEnemy(e.copy(status = list.toMutableList(), dead = list.contains("死亡")))
                 }
             }
         }
-        _kp.value = KpState()
-        _exportReady.value = exportSessionText(exported, delta, session)
-        notify(if (outcome == SessionOutcome.COMPLETED) "已结团，结算落库完成，可导出角色卡" else "已暂停，结算落库完成，可导出角色卡")
-        return exported
+        notify("已记录战斗结束状态（死亡需到敌人卡盒手动销毁）")
     }
+
+    // ---------------- 时间线 ----------------
 
     /** 玩家侧：手动把模组标记为已结团（无联网时的兜底闭环） */
     fun markModuleCompleted(moduleUuid: String) {

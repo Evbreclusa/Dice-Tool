@@ -141,7 +141,7 @@ object Coc7Rules : Ruleset() {
             out += CheckDescriptor(id, k, k, FieldType.SKILL, v, "1d100", "技能检定：d100 ≤ 技能值")
         }
         card.weapons.forEach { w ->
-            if (w.name.isNotBlank()) out += CheckDescriptor(id, "weapon:${w.name}", w.name, FieldType.WEAPON, w.rate, "1d100", "使用技能：${w.skill}")
+            if (w.name.isNotBlank()) out += CheckDescriptor(id, "weapon:${w.name}", w.name, FieldType.WEAPON, w.successRate(), "1d100", "使用技能：${w.skill}")
         }
         return out
     }
@@ -247,7 +247,7 @@ object Dnd5eRules : Ruleset() {
             out += CheckDescriptor(id, "豁免:$k", "${attributeLabel(k)} 豁免", FieldType.SAVE, mod(a(card, k)) + p * prof, "1d20", "d20 + 豁免加值")
         }
         card.weapons.forEach { w ->
-            if (w.name.isNotBlank()) out += CheckDescriptor(id, "weapon:${w.name}", w.name, FieldType.WEAPON, w.rate, "1d20", "攻击加值（伤害 ${w.damage}）")
+            if (w.name.isNotBlank()) out += CheckDescriptor(id, "weapon:${w.name}", w.name, FieldType.WEAPON, w.successRate(), "1d20", "攻击加值（伤害 ${w.damage}）")
         }
         return out
     }
