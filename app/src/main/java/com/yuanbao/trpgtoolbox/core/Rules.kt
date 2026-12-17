@@ -59,23 +59,35 @@ object Coc7Rules : Ruleset() {
     override fun attributeLabel(key: String) = labels[key] ?: key
     override fun attributeDice(key: String) = dice[key] ?: "3d6×5"
 
+    /**
+     * COC7 第七版规则书标准技能表（非专攻组项），基础值按规则书。
+     * 专攻组（母语/外语/科学/格斗/射击/生存/驾驶/技艺）由 slotSkills() 的固定槽位承载，
+     * 不再预填具体专攻行；母语与闪避由属性自动算，在 initialSkills() 覆盖。
+     */
     override fun skillBase(): Map<String, Int> = mapOf(
-        "侦查" to 25, "聆听" to 20, "图书馆使用" to 20, "心理学" to 10,
-        "追踪" to 10, "导航" to 10, "说服" to 10, "话术" to 5, "恐吓" to 15,
-        "取悦" to 15, "乔装" to 5, "妙手" to 10, "锁匠" to 1, "机械维修" to 10,
-        "电气维修" to 10, "格斗(斗殴)" to 25, "格斗(刀剑)" to 20, "格斗(矛)" to 20,
-        "格斗(斧)" to 15, "格斗(绞索)" to 15, "格斗(鞭)" to 5,
-        "射击(手枪)" to 20, "射击(步/霰)" to 25, "投掷" to 20, "爆破" to 1,
-        "急救" to 30, "医学" to 1, "精神分析" to 1, "攀爬" to 20, "跳跃" to 20,
-        "游泳" to 20, "汽车驾驶" to 20, "神秘学" to 5, "博物学" to 10,
-        "考古学" to 1, "人类学" to 1, "估价" to 5, "会计" to 5, "法律" to 5,
-        "历史" to 5, "电子学" to 1, "科学" to 1, "生存" to 5, "驯兽" to 5,
-        "技艺" to 5, "潜行" to 20, "领航" to 10, "骑术" to 5,
-        "操作重型机械" to 1, "信用评级" to 0, "克苏鲁神话" to 0
+        "会计" to 5, "人类学" to 1, "估价" to 5, "考古学" to 1,
+        "取悦" to 15, "攀爬" to 20, "信用评级" to 0, "克苏鲁神话" to 0,
+        "乔装" to 5, "汽车驾驶" to 20, "电气维修" to 10, "话术" to 5,
+        "急救" to 30, "历史" to 5, "恐吓" to 15, "跳跃" to 20,
+        "法律" to 5, "图书馆使用" to 20, "聆听" to 20, "锁匠" to 1,
+        "机械维修" to 10, "医学" to 1, "博物学" to 10, "领航" to 10,
+        "神秘学" to 5, "操作重型机械" to 1, "说服" to 10, "精神分析" to 1,
+        "心理学" to 10, "骑术" to 5, "妙手" to 10, "侦查" to 25,
+        "潜行" to 20, "游泳" to 20, "投掷" to 20, "追踪" to 10,
+        "计算机使用" to 1, "电子学" to 1, "电子学Ω" to 1, "爆破" to 1,
+        "炮术" to 1, "催眠" to 1, "潜水" to 1, "药学" to 1,
+        "驯兽" to 5
     )
 
+    /** 固定专攻槽：外语 2，科学/格斗/射击/生存/驾驶/技艺 各 3；母语那 1 个由 skillBase 的「母语」裸键承担 */
+    fun slotSkills(): MutableMap<String, Int> = SkillSpecs.groups
+        .filter { it.key != "own" }
+        .flatMap { g -> (1..SkillSpecs.slotCount(g.key)).map {
+            SkillSpecs.slotKey(g.key, it) to g.defaultBase
+        } }.toMap().toMutableMap()
+
     fun initialSkills(card: CharacterCard): MutableMap<String, Int> {
-        val m = skillBase().toMutableMap()
+        val m = (skillBase() + slotSkills()).toMutableMap()
         m["母语"] = a(card, "edu")
         m["闪避"] = a(card, "dex") / 2
         return m
@@ -140,6 +152,8 @@ object Coc7Rules : Ruleset() {
             out += CheckDescriptor(id, k, attributeLabel(k), FieldType.ATTRIBUTE, a(card, k), "1d100", "属性检定：d100 ≤ 属性值")
         }
         card.skills.forEach { (k, v) ->
+            // 未选专攻的空槽只用于选类型，不作为可判定技能
+            if (SkillSpecs.slotOf(k) != null && card.skillConfig.meta(k).spec.isBlank()) return@forEach
             out += CheckDescriptor(id, k, k, FieldType.SKILL, v, "1d100", "技能检定：d100 ≤ 技能值")
         }
         card.weapons.forEach { w ->

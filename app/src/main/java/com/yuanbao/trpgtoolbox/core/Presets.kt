@@ -43,6 +43,24 @@ object SkillSpecs {
 
     fun group(key: String) = groups.firstOrNull { it.key == key }
     fun groupLabel(key: String) = group(key)?.label ?: key
+
+    /** 固定槽位数：母语 1、外语 2、其余专攻组各 3（参考页） */
+    fun slotCount(key: String): Int = when (key) { "own" -> 1; "other_lang" -> 2; else -> 3 }
+    /** 空槽内部稳定键，不出现在界面上；改名后由 display() 生成展示名 */
+    fun slotKey(key: String, index: Int) = "${groupLabel(key)}#$index"
+    /** 反解空槽键，返回 组 与 序号 */
+    fun slotOf(key: String): Pair<SpecGroup, Int>? {
+        val idx = key.lastIndexOf('#')
+        if (idx < 0) return null
+        val g = groups.firstOrNull { it.label == key.substring(0, idx) } ?: return null
+        return g to (key.substring(idx + 1).toIntOrNull() ?: return null)
+    }
+    /** 未选专攻时名称列只显示组名一次 */
+    fun slotLabel(key: String): String = slotOf(key)?.first?.label ?: key
+    /** 全部空槽键，按组顺序；母语那 1 个是 skillBase 的「母语」裸键，不在此列 */
+    fun slotKeys(): List<String> = groups.filter { it.key != "own" }
+        .flatMap { g -> (1..slotCount(g.key)).map { slotKey(g.key, it) } }
+
     /** 展示名：组(专攻)，母语单选直接显示语言名 */
     fun display(groupKey: String, spec: String): String = when {
         groupKey.isBlank() -> spec
@@ -55,22 +73,25 @@ object SkillSpecs {
 
 object SkillCategories {
     val all = listOf("全部技能", "特殊", "探索", "社交", "战斗", "医疗", "运动", "知识", "技术", "操纵", "其它")
-    private val map = mutableMapOf<String, String>()
+    /** 一个技能可属多个分类（参考页多处分类会重复出现同一技能） */
+    private val multi = mutableMapOf<String, MutableList<String>>()
 
     init {
-        fun put(cat: String, vararg names: String) = names.forEach { map[it] = cat }
+        fun put(cat: String, vararg names: String) = names.forEach {
+            multi.getOrPut(it) { mutableListOf() }.add(cat)
+        }
         put("探索", "侦查", "聆听", "图书馆使用", "追踪", "导航", "领航", "潜行", "攀爬", "跳跃", "游泳", "骑术", "驯兽")
-        put("社交", "说服", "话术", "恐吓", "取悦", "乔装", "心理学", "精神分析", "母语", "外语")
+        put("社交", "说服", "话术", "恐吓", "取悦", "乔装", "心理学", "精神分析", "母语", "外语", "催眠")
         put("战斗", "格斗", "格斗(斗殴)", "格斗(刀剑)", "格斗(矛)", "格斗(斧)", "格斗(绞索)", "格斗(链锯)", "格斗(链枷)", "格斗(鞭)",
             "射击", "射击(手枪)", "射击(步/霰)", "射击(冲锋枪)", "射击(弓弩)", "射击(机枪)", "射击(重武器)",
             "投掷", "爆破", "炮术", "闪避")
-        put("医疗", "急救", "医学", "药学")
-        put("运动", "攀爬", "跳跃", "游泳", "潜行", "投掷")
+        put("医疗", "急救", "医学", "药学", "精神分析", "催眠")
+        put("运动", "攀爬", "跳跃", "游泳", "潜行", "投掷", "潜水")
         put("知识", "会计", "法律", "历史", "考古学", "人类学", "估价", "博物学", "神秘学", "科学",
             "天文学", "生物学", "植物学", "化学", "密码学", "工程学", "司法科学", "地质学", "数学",
-            "气象学", "物理学", "动物学", "克苏鲁神话", "电子学")
-        put("技术", "机械维修", "电气维修", "电子学", "计算机使用", "操作重型机械", "锁匠", "爆破", "炮术", "生存", "技艺")
-        put("操纵", "妙手", "汽车驾驶", "驾驶", "操作重型机械", "骑术", "驯兽", "领航")
+            "气象学", "物理学", "动物学", "克苏鲁神话", "电子学", "电子学Ω")
+        put("技术", "机械维修", "电气维修", "电子学", "电子学Ω", "计算机使用", "操作重型机械", "锁匠", "爆破", "炮术", "生存", "技艺", "妙手")
+        put("操纵", "妙手", "汽车驾驶", "驾驶", "操作重型机械", "骑术", "驯兽", "领航", "潜水")
         put("特殊", "信用评级", "克苏鲁神话", "闪避")
         put("其它", "自定义")
     }
@@ -84,11 +105,15 @@ object SkillCategories {
     )
     fun categoryOfGroup(groupKey: String): String = groupCategory[groupKey] ?: "其它"
 
-    fun of(skill: String): String = map[skill] ?: run {
+    /** 主分类（用于「分类」列与改分类弹层） */
+    fun of(skill: String): String = categoriesOf(skill).firstOrNull() ?: "其它"
+
+    /** 全部分类归属：空槽按组绑定，专攻行按组绑定，其余查映射表 */
+    fun categoriesOf(skill: String): List<String> {
+        SkillSpecs.slotOf(skill)?.let { return listOf(categoryOfGroup(it.first.key)) }
         val head = skill.substringBefore("(").trim()
-        // 优先按专攻组绑定（如 生存(沙漠) → 技术，技艺(表演) → 技术）
-        SkillSpecs.groups.firstOrNull { it.label == head }?.let { return categoryOfGroup(it.key) }
-        map[head] ?: "其它"
+        SkillSpecs.groups.firstOrNull { it.label == head }?.let { return listOf(categoryOfGroup(it.key)) }
+        return multi[skill] ?: multi[head] ?: listOf("其它")
     }
     /** 用户可改分类，覆盖存本地配置 */
     fun userOverrides(): MutableMap<String, String> = mutableMapOf()

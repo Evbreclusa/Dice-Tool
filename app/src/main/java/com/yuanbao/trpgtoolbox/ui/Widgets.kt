@@ -13,15 +13,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -129,32 +132,36 @@ fun FieldBox(
     enabled: Boolean = true,
     placeholder: String = ""
 ) {
-    val placeholderContent: @Composable (() -> Unit)? = if (placeholder.isEmpty()) null else {
-        { Text(placeholder, style = MaterialTheme.typography.bodySmall, color = Palette.Muted) }
-    }
+    val align = if (numeric) TextAlign.Center else TextAlign.Start
+    val style = MaterialTheme.typography.bodySmall.copy(
+        color = if (enabled) Palette.Parchment else Palette.Muted, textAlign = align)
     val field: @Composable (Modifier) -> Unit = { m ->
-        OutlinedTextField(
-            value = value,
-            onValueChange = { s -> if (!numeric || s.isEmpty() || s.all { it.isDigit() || it == '-' }) onValue(s) },
-            modifier = m.heightIn(min = 34.dp),
-            enabled = enabled,
-            placeholder = placeholderContent,
-            singleLine = singleLine,
-            maxLines = maxLines,
-            shape = RoundedCornerShape(6.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Palette.Parchment,
-                unfocusedTextColor = Palette.Parchment,
-                disabledTextColor = Palette.Muted,
-                focusedBorderColor = Palette.Brass,
-                unfocusedBorderColor = Palette.BrassDim,
-                disabledBorderColor = Palette.BrassDim,
-                cursorColor = Palette.Brass,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent
-            ),
-            textStyle = MaterialTheme.typography.bodySmall
-        )
+        // 自绘矮框：Material3 OutlinedTextField 自带约 56dp 内边距，压不下去
+        val box = if (singleLine) m.height(34.dp) else m.heightIn(min = 34.dp)
+        Box(box.border(1.dp, if (enabled) Palette.BrassDim else Palette.BrassDim.copy(alpha = 0.45f),
+            RoundedCornerShape(6.dp))
+            .background(Palette.PanelBg.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+            contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
+            BasicTextField(
+                value = value,
+                onValueChange = { s -> if (!numeric || s.isEmpty() || s.all { it.isDigit() || it == '-' }) onValue(s) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                textStyle = style,
+                cursorBrush = SolidColor(Palette.Brass)
+            ) { inner ->
+                Box(Modifier.fillMaxWidth(), contentAlignment = if (singleLine) Alignment.Center else Alignment.TopStart) {
+                    if (value.isEmpty() && placeholder.isNotEmpty()) {
+                        Text(placeholder, modifier = Modifier.fillMaxWidth(), textAlign = align,
+                            style = MaterialTheme.typography.bodySmall.copy(color = Palette.Muted))
+                    }
+                    inner()
+                }
+            }
+        }
     }
     if (label != null) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -210,7 +217,8 @@ fun WideTable(
             verticalAlignment = Alignment.CenterVertically) {
             columns.take(first).forEachIndexed { i, c ->
                 Box(Modifier.width(frozenWidths[i]).padding(start = 6.dp, top = 4.dp, bottom = 4.dp)) {
-                    Text(c.header, style = MaterialTheme.typography.bodySmall,
+                    Text(c.header, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold, color = Palette.Brass)
                 }
                 DividerV(strong = i == first - 1)
@@ -218,7 +226,8 @@ fun WideTable(
             Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
                 columns.drop(first).forEach { c ->
                     Box(Modifier.width(c.width).padding(start = 5.dp, top = 4.dp, bottom = 4.dp)) {
-                        Text(c.header, style = MaterialTheme.typography.bodySmall,
+                        Text(c.header, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold, color = Palette.Brass)
                     }
                     DividerV()
@@ -247,8 +256,10 @@ fun WideTable(
 }
 
 @Composable
-fun RowScope.WText(text: String, bold: Boolean = false, color: Color = Palette.Parchment) {
-    Text(text, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
+fun RowScope.WText(text: String, bold: Boolean = false, color: Color = Palette.Parchment,
+                   center: Boolean = true) {
+    Text(text, modifier = Modifier.fillMaxWidth(), textAlign = if (center) TextAlign.Center else TextAlign.Start,
+        style = MaterialTheme.typography.bodySmall,
         color = color, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
 }
 
@@ -395,8 +406,12 @@ fun LogRow(l: com.yuanbao.trpgtoolbox.core.RollLogEntry, vm: AppViewModel, showA
                 Text(head, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
                 val result = if (l.diceDetail.isNotBlank()) "${l.expression} → ${l.diceDetail}"
                 else "${l.expression} → ${l.total}"
-                Text("$result${if (l.grade.isNotBlank()) " · ${l.grade}" else ""}",
-                    style = MaterialTheme.typography.bodySmall, color = Palette.Parchment)
+                // 旧版把打码结果存成 0，升级后无法还原，明确标注可单行删除
+                val lost = l.secret && l.diceDetail.isBlank() && l.total == 0
+                Text(if (lost) "结果不可恢复（旧版记录），可删除后重掷"
+                     else "$result${if (l.grade.isNotBlank()) " · ${l.grade}" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (lost) Palette.Muted else Palette.Parchment)
             }
         }
         if (showActions) {

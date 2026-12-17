@@ -76,6 +76,9 @@ data class SkillConfig(
 ) {
     fun meta(skill: String): SkillRowMeta = rows[skill] ?: SkillRowMeta()
     fun category(skill: String): String = categoryOverrides[skill] ?: SkillCategories.categoryOf(skill, emptyMap())
+    /** 显示过滤用：用户改过的分类优先，否则用规则书多对多归属 */
+    fun categoriesOf(skill: String): List<String> =
+        categoryOverrides[skill]?.let { listOf(it) } ?: SkillCategories.categoriesOf(skill)
     fun limitFor(occupation: Boolean, preset: CheckPreset): Int =
         minOf(preset.limitAll, if (occupation) preset.limitOccupation else preset.limitOther)
 }

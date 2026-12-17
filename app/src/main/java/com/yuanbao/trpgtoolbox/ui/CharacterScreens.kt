@@ -3,6 +3,7 @@ package com.yuanbao.trpgtoolbox.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +89,7 @@ fun CharactersScreen(vm: AppViewModel) {
             }
         }
     } else {
+        LaunchedEffect(card.uuid) { vm.ensureStandardSkills(card.uuid) }
         CharacterDetail(vm, card, avatarMap, onBack = { selected = null },
             onExport = { text, name -> exportText = text; exportLauncher.launch(name) })
     }
@@ -104,7 +106,7 @@ private fun randomName(): String {
 @Composable
 private fun CharacterDetail(vm: AppViewModel, card: CharacterCard, avatarMap: Map<String, String>,
                             onBack: () -> Unit, onExport: (String, String) -> Unit) {
-    var draft by remember(card.uuid) { mutableStateOf(card) }
+    var draft by remember(card.uuid, card.skills.size) { mutableStateOf(card) }
     val rules = Ruleset.of(draft.ruleset)
     val derived = rules.effectiveDerived(draft)
     val relations by vm.relations.collectAsState()
@@ -585,8 +587,6 @@ private fun SkillBlock(
 ) {
     val preset = card.skillConfig.checkPreset
     var category by remember { mutableStateOf("全部技能") }
-    var expandUnspent by remember { mutableStateOf(false) }
-    var showAll by remember { mutableStateOf(false) }
     var specGroup by remember { mutableStateOf<String?>(null) }
     var languageFor by remember { mutableStateOf<String?>(null) }
     var editCategorySkill by remember { mutableStateOf<String?>(null) }
@@ -599,9 +599,14 @@ private fun SkillBlock(
         } else {
             val cfg = card.skillConfig
             val keys = card.skills.keys.toList()
-            fun baseOf(k: String): Int = cfg.meta(k).base.takeIf { it >= 0 }
-                ?: (Coc7Rules.skillBase()[k] ?: if (k == "母语") card.attributes["edu"] ?: 0
-                else if (k == "闪避") (card.attributes["dex"] ?: 0) / 2 else 0)
+            fun baseOf(k: String): Int {
+                if (specGroupOf(k, cfg.meta(k))?.autoBase == true) return card.attributes["edu"] ?: 0
+                return cfg.meta(k).base.takeIf { it >= 0 }
+                    ?: (SkillSpecs.slotOf(k)?.first?.defaultBase
+                    ?: Coc7Rules.skillBase()[k]
+                    ?: if (k == "闪避") (card.attributes["dex"] ?: 0) / 2 else 0)
+            }
+            if (card.skillConfig.rows.isEmpty()) LaunchedEffect(card.uuid) { vm.ensureStandardSkills(card.uuid) }
             fun parts(k: String) = Triple(
                 card.background["skill_occ:$k"]?.toIntOrNull() ?: 0,
                 card.background["skill_int:$k"]?.toIntOrNull() ?: 0,
@@ -663,25 +668,21 @@ private fun SkillBlock(
                 } } }
             }
 
-            // 分类：单行横滑
+            // 分类：单行横滑；按参考页可多类归属
             ChipScrollRow {
                 SkillCategories.all.forEach { c -> PickChip(c, category == c) { category = c } }
-                PickChip("显示全部", showAll) { showAll = !showAll }
             }
 
-            fun visible(k: String): Boolean {
-                if (category != "全部技能" && cfg.category(k) != category) return false
-                return showAll || expandUnspent || spent(k)
-            }
+            fun visible(k: String): Boolean = category == "全部技能" || category in cfg.categoriesOf(k)
+            // 取消未加点折叠：整类技能一律显示，已加点置顶
             val shown = keys.filter { visible(it) }.sortedByDescending { if (spent(it)) 1 else 0 }
-            val unspentCount = keys.count { !spent(it) && (category == "全部技能" || cfg.category(it) == category) }
 
-            // 表格按参考页列：技能名称(含专职勾选/细选) → 基础% 职业% 兴趣% 成长% 成功率% 困难50% 噩梦20%
-            val cols = listOf(Col("专职 / 技能名称", 200.dp), Col("基础%", 64.dp), Col("职业%", 68.dp),
+            // 表格按参考页列：专职 / 技能名称 两列冻结 → 基础% 职业% 兴趣% 成长% 成功率% 困难50% 噩梦20%
+            val cols = listOf(Col("专职", 60.dp), Col("技能名称", 220.dp), Col("基础%", 64.dp), Col("职业%", 68.dp),
                 Col("兴趣%", 68.dp), Col("成长%", 68.dp), Col("成功率%", 76.dp),
                 Col("困难 50%", 76.dp), Col("噩梦 20%", 76.dp), Col("分类", 84.dp),
                 Col("检定", 60.dp), Col("", 44.dp))
-            WideTable(cols, shown.size, frozenCount = 1) { c, r ->
+            WideTable(cols, shown.size, frozenCount = 2) { c, r ->
                 val k = shown[r]
                 val b = baseOf(k)
                 val (occPts, interest, growth) = parts(k)
@@ -709,42 +710,47 @@ private fun SkillBlock(
                     x.copy(skills = sk) }
                 }
                 when (c) {
-                    0 -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    0 -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Checkbox(checked = m.occupation, onCheckedChange = { v ->
                             val rows = cfg.rows.toMutableMap(); rows[k] = m.copy(occupation = v); setCfg(cfg.copy(rows = rows))
                         }, modifier = Modifier.size(26.dp),
                             colors = CheckboxDefaults.colors(checkedColor = Palette.Brass, uncheckedColor = Palette.Muted))
+                    }
+                    1 -> Row(verticalAlignment = Alignment.CenterVertically) {
                         if (group != null) {
+                            // 空槽只显示一次组名，不再出现「生存 生存」
                             Text(group.label, style = MaterialTheme.typography.bodySmall, color = Palette.Parchment)
-                            TextButton(onClick = {
-                                if (group.key == "own" || group.key == "other_lang") languageFor = k
-                                else specGroup = "${group.key}|$k"
-                            }, colors = ButtonDefaults.textButtonColors(contentColor = Palette.Brass)) {
-                                Text(m.spec.ifBlank { k.substringAfter("(").removeSuffix(")") }.ifBlank { "选择" },
-                                    style = MaterialTheme.typography.bodySmall)
+                            Box(Modifier.height(30.dp).clip(RoundedCornerShape(6.dp))
+                                .background(Palette.Brass.copy(alpha = 0.18f))
+                                .clickable {
+                                    if (group.key == "own" || group.key == "other_lang") languageFor = k
+                                    else specGroup = "${group.key}|$k"
+                                }.padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center) {
+                                Text(m.spec.ifBlank { "选择类型" },
+                                    style = MaterialTheme.typography.bodySmall, color = Palette.Parchment)
                             }
                         } else Text(k, style = MaterialTheme.typography.bodySmall,
                             color = Palette.Parchment, fontWeight = if (spent(k)) FontWeight.Bold else FontWeight.Normal)
                     }
-                    1 -> WText("$b", color = Palette.Muted)
-                    2 -> IntFieldBox(occPts, { put("skill_occ:$k", it) }, Modifier.fillMaxWidth())
-                    3 -> IntFieldBox(interest, { put("skill_int:$k", it) }, Modifier.fillMaxWidth())
-                    4 -> IntFieldBox(growth, { put("skill_growth:$k", it) }, Modifier.fillMaxWidth())
-                    5 -> WText("$s", bold = true)
-                    6 -> WText("${s / 2}", color = Palette.Muted)
-                    7 -> WText("${s / 5}", color = Palette.Muted)
-                    8 -> TextButton(onClick = { editCategorySkill = k },
+                    2 -> WText("$b", color = Palette.Muted)
+                    3 -> IntFieldBox(occPts, { put("skill_occ:$k", it) }, Modifier.fillMaxWidth())
+                    4 -> IntFieldBox(interest, { put("skill_int:$k", it) }, Modifier.fillMaxWidth())
+                    5 -> IntFieldBox(growth, { put("skill_growth:$k", it) }, Modifier.fillMaxWidth())
+                    6 -> WText("$s", bold = true)
+                    7 -> WText("${s / 2}", color = Palette.Muted)
+                    8 -> WText("${s / 5}", color = Palette.Muted)
+                    9 -> TextButton(onClick = { editCategorySkill = k },
                         colors = ButtonDefaults.textButtonColors(contentColor = Palette.Muted)) { Text(cfg.category(k)) }
-                    9 -> TextButton(onClick = { onCheck(CheckDescriptor(card.ruleset, k, k, FieldType.SKILL, s, "1d100")) },
+                    10 -> TextButton(onClick = { onCheck(CheckDescriptor(card.ruleset, k, k, FieldType.SKILL, s, "1d100")) },
                         colors = ButtonDefaults.textButtonColors(contentColor = Palette.Brass)) { Text("检定") }
-                    10 -> if (m.custom || group != null) TextButton(onClick = {
+                    11 -> if (m.custom || group != null) TextButton(onClick = {
                         edit { x -> x.copy(skills = (x.skills - k).toMutableMap() as MutableMap<String, Int>) }
                     }, colors = ButtonDefaults.textButtonColors(contentColor = Palette.Error)) { Text("×") }
                 }
             }
-            PickChip("未加点技能（$unspentCount）· 展开/收起", expandUnspent) { expandUnspent = !expandUnspent }
             PickChip("＋ 自定义技能行", false) { newCustom = true }
-            Text("已加点技能置顶；左侧复选框只勾本职，行内按钮才选专攻；分类只影响显示分组。",
+            Text("已加点技能置顶；左侧复选框只勾本职，行内按钮才选专攻；分类只影响显示分组，可多类归属。",
                 style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
         }
     }
@@ -767,7 +773,7 @@ private fun SkillBlock(
                 Button(onClick = {
                     val name = custom.trim().ifBlank { sel }
                     if (name.isNotBlank() && group != null) {
-                        renameSpecRow(card, group, k, name, edit, setCfg, setBg)
+                        renameSpecRow(card, group, k, name, edit, setCfg, setBg, group.defaultBase)
                     }
                     languageFor = null
                 }, colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) { Text("确认") }
@@ -789,7 +795,7 @@ private fun SkillBlock(
                     style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
                 ChipFlow {
                     group.options.forEach { o -> PickChip("${o.label} ${o.base}", false) {
-                        if (rowKey.isNotBlank()) renameSpecRow(card, group, rowKey, o.label, edit, setCfg, setBg)
+                        if (rowKey.isNotBlank()) renameSpecRow(card, group, rowKey, o.label, edit, setCfg, setBg, o.base)
                         else addSpecRow(card, group, o.label, o.base, edit, setCfg) { }
                         specGroup = null
                     } }
@@ -807,8 +813,9 @@ private fun SkillBlock(
                 }
                 Button(onClick = {
                     val name = customName.ifBlank { return@Button }
-                    if (rowKey.isNotBlank()) renameSpecRow(card, group, rowKey, name, edit, setCfg, setBg)
-                    else addSpecRow(card, group, name, customBase.toIntOrNull() ?: group.defaultBase, edit, setCfg) { }
+                    val cb = customBase.toIntOrNull() ?: group.defaultBase
+                    if (rowKey.isNotBlank()) renameSpecRow(card, group, rowKey, name, edit, setCfg, setBg, cb)
+                    else addSpecRow(card, group, name, cb, edit, setCfg) { }
                     if (savePreset) setCfg(cfg.copy(customSpecs = (cfg.customSpecs + "${group.key}:$name").toMutableList()))
                     specGroup = null
                 }, colors = ButtonDefaults.buttonColors(containerColor = Palette.Brass, contentColor = Palette.Ink)) { Text("添加自定义专攻") }
@@ -822,7 +829,7 @@ private fun SkillBlock(
                 val name = cs.substringAfter(":")
                 PickChip("我的预选 · $name", false) {
                     if (group != null) {
-                        if (rowKey.isNotBlank()) renameSpecRow(card, group, rowKey, name, edit, setCfg, setBg)
+                        if (rowKey.isNotBlank()) renameSpecRow(card, group, rowKey, name, edit, setCfg, setBg, group.defaultBase)
                         else addSpecRow(card, group, name, group.defaultBase, edit, setCfg) { }
                     }
                     specGroup = null
@@ -874,6 +881,7 @@ private fun SkillBlock(
 /** 由行名或行配置推断所属专攻组 */
 private fun specGroupOf(k: String, m: SkillRowMeta): SpecGroup? {
     if (m.group.isNotBlank()) return SkillSpecs.group(m.group)
+    SkillSpecs.slotOf(k)?.let { return it.first }
     val head = k.substringBefore("(").trim()
     return SkillSpecs.groups.firstOrNull { it.label == head }
 }
@@ -881,7 +889,8 @@ private fun specGroupOf(k: String, m: SkillRowMeta): SpecGroup? {
 /** 行内改专攻：迁移技能值、加点与行配置，不动本职勾选与分类 */
 private fun renameSpecRow(card: CharacterCard, group: SpecGroup, oldKey: String, spec: String,
                           edit: ((CharacterCard) -> CharacterCard) -> Unit,
-                          setCfg: (SkillConfig) -> Unit, setBg: (String, String) -> Unit) {
+                          setCfg: (SkillConfig) -> Unit, setBg: (String, String) -> Unit,
+                          newBase: Int? = null) {
     val newKey = SkillSpecs.display(group.key, spec)
     if (newKey == oldKey) return
     val value = card.skills[oldKey] ?: 0
@@ -892,9 +901,16 @@ private fun renameSpecRow(card: CharacterCard, group: SpecGroup, oldKey: String,
     }
     val rows = card.skillConfig.rows.toMutableMap()
     val meta = rows[oldKey] ?: SkillRowMeta()
+    val oldBase = meta.base.takeIf { it >= 0 } ?: (SkillSpecs.slotOf(oldKey)?.first?.defaultBase ?: group.defaultBase)
+    // 选中专攻后按规则书专攻基础值重算，已投入的点数保留
+    val nb = newBase ?: group.options.firstOrNull { it.label == spec }?.base ?: oldBase
+    val newValue = if (group.autoBase) (card.attributes["edu"] ?: 0)
+        else (value - oldBase + nb).coerceAtLeast(0)
     rows.remove(oldKey)
-    rows[newKey] = meta.copy(group = group.key, spec = spec, category = SkillCategories.categoryOfGroup(group.key))
-    edit { x -> x.copy(skills = ((x.skills - oldKey) + (newKey to value)).toMutableMap() as MutableMap<String, Int>,
+    rows[newKey] = meta.copy(group = group.key, spec = spec, base = if (group.autoBase) 0 else nb,
+        category = SkillCategories.categoryOfGroup(group.key))
+    val finalValue = newValue
+    edit { x -> x.copy(skills = ((x.skills - oldKey) + (newKey to finalValue)).toMutableMap() as MutableMap<String, Int>,
         background = b) }
     setCfg(card.skillConfig.copy(rows = rows))
 }

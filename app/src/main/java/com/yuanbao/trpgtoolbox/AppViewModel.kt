@@ -104,8 +104,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val r = roller.roll(expr)
             if (!hidden) _lastRoll.value = r
             viewModelScope.launch {
-                repo.saveLog(RollLogEntry(expression = expr, diceDetail = if (hidden) "" else r.detail,
-                    total = if (hidden) 0 else r.total, hidden = hidden, revealed = !hidden,
+                // 打码只切显示开关：真实逐骰与合计始终落库，揭示后才有结果可看
+                repo.saveLog(RollLogEntry(expression = expr, diceDetail = r.detail,
+                    total = r.total, hidden = hidden, revealed = !hidden,
                     secret = hidden,
                     archiveId = archiveId, sessionId = archives.value.firstOrNull { it.id == archiveId }?.sessionId))
             }
@@ -156,7 +157,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.saveLog(RollLogEntry(
                 cardUuid = cardUuid, cardName = cardName, expression = expr,
-                diceDetail = if (hidden) "" else r.detail, total = if (hidden) 0 else final,
+                diceDetail = r.detail, total = final,
                 fieldKey = desc.fieldKey, fieldLabel = desc.fieldLabel,
                 difficulty = diff.label, advantage = advantage, grade = outcome.grade,
                 hidden = hidden, revealed = !hidden, secret = hidden, archiveId = archiveId,
@@ -187,8 +188,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun defaultSkillConfig(card: CharacterCard): SkillConfig {
         val occ = Occupations.of(card.meta.occupation)
         val rows = mutableMapOf<String, SkillRowMeta>()
-        card.skills.keys.forEach { k -> rows[k] = SkillRowMeta(occupation = k in occ) }
+        card.skills.keys.forEach { k ->
+            val slot = SkillSpecs.slotOf(k)
+            val head = k.substringBefore("(").trim()
+            val g = slot?.first ?: SkillSpecs.groups.firstOrNull { it.label == head }
+            val key = slot?.first?.key ?: g?.key ?: ""
+            val spec = if (k.contains("(")) k.substringAfter("(").removeSuffix(")") else ""
+            val isOcc = k in occ || (g != null && occ.any {
+                it == g.label || it == "$head($spec)" || (spec.isBlank() && it.startsWith("$head("))
+            })
+            rows[k] = SkillRowMeta(
+                group = key, spec = spec, occupation = isOcc,
+                category = if (key.isNotBlank()) SkillCategories.categoryOfGroup(key) else SkillCategories.of(k),
+                base = if (slot != null) slot.first.defaultBase else -1
+            )
+        }
         return SkillConfig(rows = rows)
+    }
+
+    /**
+     * 旧卡补齐：规则书标准技能 + 固定专攻槽（母语 1、外语 2、其余各 3）。
+     * 旧卡里的裸组名键与「组(专攻)」预填行迁移进槽位并保留加点，幂等；
+     * 打开人物卡编辑页时调用一次。
+     */
+    fun ensureStandardSkills(uuid: String) {
+        val card = characters.value.firstOrNull { it.uuid == uuid } ?: return
+        if (card.ruleset != RulesetId.COC7) return
+        val skills = card.skills.toMutableMap()
+        val bg = card.background.toMutableMap()
+        val rows = card.skillConfig.rows.toMutableMap()
+        var changed = false
+
+        // 1) 旧专攻键 → 固定槽位
+        SkillSpecs.groups.filter { it.key != "own" }.forEach { g ->
+            val old = skills.keys.filter { k ->
+                SkillSpecs.slotOf(k) == null &&
+                    (k == g.label || k.substringBefore("(").trim() == g.label)
+            }
+            var idx = 1
+            for (k in old) {
+                if (idx > SkillSpecs.slotCount(g.key)) break
+                val sk = SkillSpecs.slotKey(g.key, idx)
+                idx++
+                if (sk in skills) continue
+                val spec = if (k.contains("(")) k.substringAfter("(").removeSuffix(")") else ""
+                val value = skills.remove(k) ?: g.defaultBase
+                skills[sk] = value
+                listOf("skill_occ", "skill_int", "skill_growth").forEach { p ->
+                    bg["$p:$k"]?.let { bg["$p:$sk"] = it; bg.remove("$p:$k") }
+                }
+                val m = rows.remove(k) ?: SkillRowMeta()
+                rows[sk] = m.copy(group = g.key, spec = spec,
+                    category = SkillCategories.categoryOfGroup(g.key),
+                    base = if (spec.isBlank()) g.defaultBase
+                    else g.options.firstOrNull { it.label == spec }?.base ?: g.defaultBase)
+                changed = true
+            }
+        }
+
+        // 2) 补齐规则书标准技能与剩余槽位
+        val need = (Coc7Rules.skillBase() + Coc7Rules.slotSkills()).toMutableMap()
+        need["母语"] = card.attributes["edu"] ?: 0
+        need["闪避"] = (card.attributes["dex"] ?: 0) / 2
+        val missing = need.filterKeys { it !in skills }
+        if (missing.isNotEmpty()) { skills.putAll(missing); changed = true }
+        if (!changed) return
+
+        val fresh = card.copy(skills = skills, background = bg)
+        val cfg = defaultSkillConfig(fresh)
+        val merged = cfg.rows.toMutableMap()
+        rows.filterKeys { it in skills }.forEach { (k, m) ->
+            val d = cfg.rows[k] ?: SkillRowMeta()
+            merged[k] = d.copy(group = m.group.ifBlank { d.group }, spec = m.spec,
+                base = m.base, category = m.category.ifBlank { d.category }, custom = m.custom)
+        }
+        viewModelScope.launch {
+            repo.saveCard(fresh.copy(skillConfig = cfg.copy(
+                rows = merged,
+                categoryOverrides = card.skillConfig.categoryOverrides,
+                customSpecs = card.skillConfig.customSpecs,
+                checkPreset = card.skillConfig.checkPreset
+            )))
+        }
     }
 
     fun newCard(ruleset: RulesetId, name: String, randomize: Boolean = true) {
