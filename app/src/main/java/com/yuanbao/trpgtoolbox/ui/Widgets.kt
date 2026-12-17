@@ -142,7 +142,6 @@ fun FieldBox(
             singleLine = singleLine,
             maxLines = maxLines,
             shape = RoundedCornerShape(6.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Palette.Parchment,
                 unfocusedTextColor = Palette.Parchment,
@@ -210,7 +209,7 @@ fun WideTable(
         Row(Modifier.fillMaxWidth().background(Palette.Brass.copy(alpha = 0.12f)),
             verticalAlignment = Alignment.CenterVertically) {
             columns.take(first).forEachIndexed { i, c ->
-                Box(Modifier.width(frozenWidths[i]).padding(start = 6.dp, vertical = 4.dp)) {
+                Box(Modifier.width(frozenWidths[i]).padding(start = 6.dp, top = 4.dp, bottom = 4.dp)) {
                     Text(c.header, style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold, color = Palette.Brass)
                 }
@@ -218,7 +217,7 @@ fun WideTable(
             }
             Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
                 columns.drop(first).forEach { c ->
-                    Box(Modifier.width(c.width).padding(start = 5.dp, vertical = 4.dp)) {
+                    Box(Modifier.width(c.width).padding(start = 5.dp, top = 4.dp, bottom = 4.dp)) {
                         Text(c.header, style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold, color = Palette.Brass)
                     }
